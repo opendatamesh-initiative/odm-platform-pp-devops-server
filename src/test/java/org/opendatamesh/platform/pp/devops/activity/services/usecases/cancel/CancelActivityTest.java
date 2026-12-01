@@ -99,7 +99,7 @@ class CancelActivityTest {
         assertThat(executor.canceled).hasSize(1);
         assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.CANCELED);
         assertThat(persistence.savedLogs).singleElement()
-                .satisfies(log -> assertThat(log.getContent()).contains("no longer following"));
+                .satisfies(log -> assertThat(log.getContent()).isEqualTo("The task was canceled by the user."));
         assertThat(presented).singleElement()
                 .satisfies(activity -> assertThat(activity.getStatus()).isEqualTo(ExecutionStatus.CANCELED));
     }
@@ -133,7 +133,7 @@ class CancelActivityTest {
 
         assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.FAILED);
         assertThat(persistence.savedLogs).singleElement()
-                .satisfies(log -> assertThat(log.getContent()).contains("executor secrets are lost"));
+                .satisfies(log -> assertThat(log.getContent()).isEqualTo("The task was canceled by the user. Its final result could not be retrieved."));
         assertThat(presented).singleElement()
                 .satisfies(activity -> assertThat(activity.getStatus()).isEqualTo(ExecutionStatus.FAILED));
     }
@@ -185,7 +185,7 @@ class CancelActivityTest {
 
         assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.SUCCEEDED);
         assertThat(persistence.savedLogs).singleElement()
-                .satisfies(log -> assertThat(log.getContent()).contains("already ended with that status"));
+                .satisfies(log -> assertThat(log.getContent()).isEqualTo("The task had already finished when it was canceled."));
     }
 
     /**
@@ -207,7 +207,7 @@ class CancelActivityTest {
 
         assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.FAILED);
         assertThat(persistence.savedLogs).singleElement()
-                .satisfies(log -> assertThat(log.getContent()).contains("real outcome is unknown"));
+                .satisfies(log -> assertThat(log.getContent()).isEqualTo("The task was canceled by the user. Its final result could not be retrieved."));
     }
 
     private static CancelActivity newCancel(FakePersistence persistence, FakeExecutor executor) {

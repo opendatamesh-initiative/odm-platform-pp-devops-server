@@ -12,6 +12,8 @@ import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundPort;
 import org.opendatamesh.platform.pp.devops.utils.usecases.UseCase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
@@ -32,6 +34,13 @@ import java.util.List;
  * executor is no longer declared.
  */
 class CancelActivity implements UseCase {
+
+    private static final Logger logger = LoggerFactory.getLogger(CancelActivity.class);
+
+    // Task log messages written by the cancel. They are read by users: no implementation details.
+    private static final String CANCELED_BY_USER = "The task was canceled by the user.";
+    private static final String RESULT_UNKNOWN = "The task was canceled by the user. Its final result could not be retrieved.";
+    private static final String ALREADY_FINISHED = "The task had already finished when it was canceled.";
 
     private static final Duration PROVIDER_RUN_ID_DEADLINE = Duration.ofSeconds(300);
 
@@ -131,9 +140,8 @@ class CancelActivity implements UseCase {
         switch (task.kind()) {
             case INSTRUMENTED -> leaveInstrumentedTaskRunning();
             case FULL_CONTROL -> stopFullControlTask(task.taskUuid(), close);
-            case UNDECLARED_EXECUTOR -> closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED,
-                    "The task is marked FAILED by the cancel: its executor is no longer declared in the DevOps"
-                            + " configuration, so DevOps could not ask it to stop the run.");
+            case UNDECLARED_EXECUTOR -> closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED, RESULT_UNKNOWN,
+                    "its executor is no longer declared, so the run could not be asked to stop");
         }
     }
 
@@ -160,8 +168,8 @@ class CancelActivity implements UseCase {
             if (followed) {
                 throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
             }
-            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, "The task is marked FAILED by the cancel: it was"
-                    + " RUNNING without a provider run id and DevOps was no longer following it.");
+            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, RESULT_UNKNOWN,
+                    "it was RUNNING without a provider run id and nobody was following it");
             return;
         }
         CancelRunResult result = executorPort.cancelRun(task.asTask(command.activityUuid()));
@@ -174,15 +182,14 @@ class CancelActivity implements UseCase {
         // Nobody follows the run, so a failed stop cannot be retried by anyone either. The usual cause is a
         // DevOps restart: the executor secrets were held in memory and the executor now refuses the call.
         if (result == CancelRunResult.UNREACHABLE) {
-            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, "The task is marked FAILED by the cancel: DevOps"
-                    + " was no longer following run " + task.providerRunId() + " and executor " + task.executorName()
-                    + " could not be asked to stop it (after a DevOps restart the executor secrets are lost). The run"
-                    + " may still be going on, or may have ended, on the provider.");
+            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, RESULT_UNKNOWN, "nobody was following run "
+                    + task.providerRunId() + " and executor " + task.executorName() + " could not be asked to stop it"
+                    + " (after a restart the executor secrets are lost); the run may still be going on");
             return;
         }
         if (result == CancelRunResult.POSTED) {
-            closeUnfollowedTask(taskUuid, ExecutionStatus.CANCELED, "The task is marked CANCELED by the cancel: the"
-                    + " executor accepted to stop run " + task.providerRunId() + ", which DevOps was no longer following.");
+            closeUnfollowedTask(taskUuid, ExecutionStatus.CANCELED, CANCELED_BY_USER, "executor "
+                    + task.executorName() + " accepted to stop run " + task.providerRunId() + ", which nobody was following");
         } else {
             closeEndedUnfollowedTask(task);
         }
@@ -194,14 +201,12 @@ class CancelActivity implements UseCase {
                 .map(CancelActivity::toTerminalStatus)
                 .orElse(null);
         if (status != null) {
-            closeUnfollowedTask(task.taskUuid(), status, "The task is marked " + status + " by the cancel: run "
-                    + task.providerRunId() + " had already ended with that status while DevOps was no longer"
-                    + " following it.");
+            closeUnfollowedTask(task.taskUuid(), status, ALREADY_FINISHED, "run " + task.providerRunId()
+                    + " had already ended with " + status + " while nobody was following it");
             return;
         }
-        closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED, "The task is marked FAILED by the cancel: the"
-                + " executor reports that run " + task.providerRunId() + " has already ended, but DevOps was no longer"
-                + " following it and could not read how it ended, so its real outcome is unknown.");
+        closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED, RESULT_UNKNOWN, "run " + task.providerRunId()
+                + " had already ended while nobody was following it, and its status could not be read");
     }
 
     private static ExecutionStatus toTerminalStatus(ExecutorRunStatus runStatus) {
@@ -213,7 +218,14 @@ class CancelActivity implements UseCase {
         };
     }
 
-    private void closeUnfollowedTask(String taskUuid, ExecutionStatus status, String reason) {
+    /**
+     * Closes a task nobody else will record. The user reads {@code userMessage} in the task logs; the
+     * technical reason stays in the service log, for whoever operates DevOps.
+     */
+    private void closeUnfollowedTask(String taskUuid, ExecutionStatus status, String userMessage, String technicalReason) {
+        logger.warn("Cancel of activity {} closes task {} as {}: {}", command.activityUuid(), taskUuid, status,
+                technicalReason);
+        String reason = userMessage;
         transactionalPort.doInTransaction(() -> {
             Activity activity = persistencePort.findForUpdate(command.activityUuid());
             Task task = findTask(activity, taskUuid);
