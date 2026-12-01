@@ -402,13 +402,14 @@ When DevOps fails a task for one of these reasons, it writes the reason in the t
 | The executor of the task is no longer declared in the configuration | The task fails when its turn comes |
 | A pipeline is still running when DevOps stops checking | The task fails |
 | An instrumented pipeline reports failed or canceled | The activity fails or is canceled |
+| The execution request cannot be announced to the platform | The request answers an error. The activity fails when the announcement surely did not arrive; when it may have arrived (no answer in time), it stays pending, and a cancel closes it if no approval follows |
 
 ### Details
 
 - **Canceling an activity that has already ended** is refused, and the answer says how it ended.
 - **Canceling at the same moment as another change** (for example, while the activity is being approved) can be refused as a conflict. Cancel again.
 - **If DevOps cannot reach the executor to stop a run,** it tries a few times, then reports an error. Tasks that had not started stay canceled. Cancel again to retry stopping the run. When the executor answers that it does not know the run, DevOps checks the run's status before treating the run as ended.
-- **If DevOps is no longer following a running task** (for example after a restart), cancel asks the executor to stop the run and then closes the task itself, with the reason in its logs: canceled when the executor accepted the stop, failed otherwise. A failed close means the run's real outcome is unknown: it had already ended, or the executor could not be asked to stop it (after a restart the credentials are lost, so the tool refuses the call), and the pipeline may still be running in the tool. Cancel does not wait in this case.
+- **If DevOps is no longer following a running task** (for example after a restart), cancel asks the executor to stop the run and then closes the task itself, with the reason in its logs: canceled when the executor accepted the stop; the run's own outcome when it had already ended and the tool can still report it; failed otherwise. A failed close means the run's real outcome is unknown: the executor could not be asked to stop it or to report it (after a restart the credentials are lost, so the tool refuses the call), and the pipeline may still be running in the tool. Cancel does not wait in this case.
 - **If a pipeline has just been started** and the tool has not identified the run yet, DevOps waits up to five minutes before giving up with an error. Cancel again later.
 - **Cancel waits for the end.** The cancel request returns only when the activity has ended. With a slow pipeline, this can take as long as the pipeline needs to stop.
 

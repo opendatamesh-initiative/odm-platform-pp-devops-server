@@ -9,6 +9,7 @@ import org.opendatamesh.platform.pp.devops.exceptions.BadRequestException;
 import org.opendatamesh.platform.pp.devops.exceptions.InternalException;
 import org.opendatamesh.platform.pp.devops.exceptions.NotFoundException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
+import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundPort;
 import org.opendatamesh.platform.pp.devops.utils.usecases.UseCase;
 import org.springframework.util.StringUtils;
@@ -183,10 +184,33 @@ class CancelActivity implements UseCase {
             closeUnfollowedTask(taskUuid, ExecutionStatus.CANCELED, "The task is marked CANCELED by the cancel: the"
                     + " executor accepted to stop run " + task.providerRunId() + ", which DevOps was no longer following.");
         } else {
-            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, "The task is marked FAILED by the cancel: the executor"
-                    + " reports that run " + task.providerRunId() + " has already ended, but DevOps was no longer"
-                    + " following it, so its real outcome was not recorded.");
+            closeEndedUnfollowedTask(task);
         }
+    }
+
+    /** Records how the run really ended when the executor can still tell, FAILED with the reason otherwise. */
+    private void closeEndedUnfollowedTask(TaskSnapshot task) {
+        ExecutionStatus status = executorPort.readRunStatus(task.asTask(command.activityUuid()))
+                .map(CancelActivity::toTerminalStatus)
+                .orElse(null);
+        if (status != null) {
+            closeUnfollowedTask(task.taskUuid(), status, "The task is marked " + status + " by the cancel: run "
+                    + task.providerRunId() + " had already ended with that status while DevOps was no longer"
+                    + " following it.");
+            return;
+        }
+        closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED, "The task is marked FAILED by the cancel: the"
+                + " executor reports that run " + task.providerRunId() + " has already ended, but DevOps was no longer"
+                + " following it and could not read how it ended, so its real outcome is unknown.");
+    }
+
+    private static ExecutionStatus toTerminalStatus(ExecutorRunStatus runStatus) {
+        return switch (runStatus) {
+            case SUCCEEDED -> ExecutionStatus.SUCCEEDED;
+            case FAILED -> ExecutionStatus.FAILED;
+            case CANCELED -> ExecutionStatus.CANCELED;
+            case RUNNING -> null;
+        };
     }
 
     private void closeUnfollowedTask(String taskUuid, ExecutionStatus status, String reason) {

@@ -63,6 +63,29 @@ class DefaultTransactionalOutboundPortImplTest {
      *
      * Scenario: Any other failure is not retried
      */
+    /**
+     * Scenario: A serialization failure raised at commit under another exception type is retried
+     *   Given the first attempt fails with a TransactionSystemException caused by SQL state 40001
+     *   When the transaction runs
+     *   Then it is retried and commits
+     */
+    @Test
+    void whenCommitFailsWithSqlState40001ThenRetried() {
+        AtomicInteger attempts = new AtomicInteger();
+        DefaultTransactionalOutboundPortImpl port = new DefaultTransactionalOutboundPortImpl(new FakeTransactionManager());
+
+        String result = port.doInTransactionWithResults(ignored -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new org.springframework.transaction.TransactionSystemException("commit failed",
+                        new java.sql.SQLException("could not serialize access", "40001"));
+            }
+            return "committed";
+        }, null);
+
+        assertThat(result).isEqualTo("committed");
+        assertThat(attempts).hasValue(2);
+    }
+
     @Test
     void whenOtherFailureThenNotRetried() {
         AtomicInteger attempts = new AtomicInteger();

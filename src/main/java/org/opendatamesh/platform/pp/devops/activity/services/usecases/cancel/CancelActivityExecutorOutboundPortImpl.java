@@ -8,11 +8,15 @@ import org.opendatamesh.platform.pp.devops.client.executor.resources.ExecutorTas
 import org.opendatamesh.platform.pp.devops.client.executor.resources.ExecutorTaskStatusRes;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
+import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorServicesProperties;
 import org.opendatamesh.platform.pp.devops.executor.RunFollowRegistry;
 import org.opendatamesh.platform.pp.devops.rest.v2.resources.activity.TaskMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.Locale;
+import java.util.Optional;
 
 class CancelActivityExecutorOutboundPortImpl implements CancelActivityExecutorOutboundPort {
 
@@ -96,6 +100,25 @@ class CancelActivityExecutorOutboundPortImpl implements CancelActivityExecutorOu
         } catch (RuntimeException statusFailed) {
             logger.warn("Executor answered 404 to cancel task {} and its status could not be read", task.getUuid());
             return CancelRunResult.UNREACHABLE;
+        }
+    }
+
+    @Override
+    public Optional<ExecutorRunStatus> readRunStatus(Task task) {
+        try {
+            ExecutorTaskStatusRes status = executorClientFactory
+                    .getExecutorClient(task.getExecutorName(), task.getActivity().getUuid())
+                    .getTaskStatus(new ExecutorTaskStatusCommandRes(
+                            taskMapper.jsonNodeToExecutorParameters(task.getExecutorParameters()),
+                            task.getProviderRunId()
+                    ));
+            if (status == null || status.getStatus() == null || status.getStatus().isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(ExecutorRunStatus.valueOf(status.getStatus().trim().toUpperCase(Locale.ROOT)));
+        } catch (RuntimeException readFailed) {
+            logger.warn("Run status of task {} could not be read during cancel", task.getUuid(), readFailed);
+            return Optional.empty();
         }
     }
 

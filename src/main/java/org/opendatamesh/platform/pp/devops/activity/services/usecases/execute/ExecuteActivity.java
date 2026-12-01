@@ -77,10 +77,17 @@ class ExecuteActivity implements UseCase {
     public void execute() {
         validateCommand();
         Activity created = transactionalPort.doInTransactionWithResults(ignored -> createPendingActivity(), null);
+        // Kept only for a stored activity: an attempt rolled back by a conflict leaves no secrets behind.
+        secretsPort.storeExecutorSecrets(created, fullControlExecutorNames);
         // Announced only once stored: a request that loses a conflict at commit announces nothing.
         try {
             notificationPort.emitActivityExecutionRequested(created);
         } catch (RuntimeException emitFailed) {
+            if (notificationPort.mayHaveBeenReceived(emitFailed)) {
+                // The request may be on its way to approval: leave it PENDING with its secrets.
+                // If it was not delivered after all, a cancel closes it.
+                throw emitFailed;
+            }
             // Nobody was asked to approve it: close it, so it does not block the next request forever.
             transactionalPort.doInTransaction(() -> failUnannouncedActivity(created.getUuid()));
             secretsPort.removeExecutorSecrets(created.getUuid());
@@ -92,9 +99,7 @@ class ExecuteActivity implements UseCase {
     private Activity createPendingActivity() {
         refuseIfAnotherExecutionIsOpen();
         prepareForExecution();
-        Activity saved = persistencePort.create(activity);
-        secretsPort.storeExecutorSecrets(saved, fullControlExecutorNames);
-        return saved;
+        return persistencePort.create(activity);
     }
 
     private void failUnannouncedActivity(String activityUuid) {

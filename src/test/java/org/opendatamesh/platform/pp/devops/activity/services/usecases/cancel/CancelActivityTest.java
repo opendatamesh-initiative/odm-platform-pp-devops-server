@@ -9,10 +9,12 @@ import org.opendatamesh.platform.pp.devops.activity.entities.Task;
 import org.opendatamesh.platform.pp.devops.activity.entities.TaskLog;
 import org.opendatamesh.platform.pp.devops.exceptions.InternalException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
+import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundPort;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -164,6 +166,63 @@ class CancelActivityTest {
     }
 
     /**
+     * Scenario: An unfollowed run that already ended is recorded with its real outcome
+     *   Given a full-control task is RUNNING and no DevOps follower records its outcome
+     *   And the run has already ended with SUCCEEDED, and the executor can still be read
+     *   When the user cancels the activity
+     *   Then the task is marked SUCCEEDED with the reason in its logs
+     */
+    @Test
+    void whenUnfollowedRunAlreadyEndedThenCancelRecordsItsRealOutcome() throws Exception {
+        FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
+        FakeExecutor executor = new FakeExecutor(persistence);
+        executor.followed = false;
+        executor.endsRun = false;
+        executor.cancelResult = CancelRunResult.ALREADY_FINISHED;
+        executor.runStatus = Optional.of(ExecutorRunStatus.SUCCEEDED);
+
+        newCancel(persistence, executor).execute();
+
+        assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.SUCCEEDED);
+        assertThat(persistence.savedLogs).singleElement()
+                .satisfies(log -> assertThat(log.getContent()).contains("already ended with that status"));
+    }
+
+    /**
+     * Scenario: An unfollowed run that already ended, whose status cannot be read, is marked FAILED
+     *   Given a full-control task is RUNNING and no DevOps follower records its outcome
+     *   And the run has already ended, but the executor cannot tell how
+     *   When the user cancels the activity
+     *   Then the task is marked FAILED, with an unknown outcome in its logs
+     */
+    @Test
+    void whenUnfollowedRunAlreadyEndedAndStatusUnreadableThenCancelMarksItFailed() throws Exception {
+        FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
+        FakeExecutor executor = new FakeExecutor(persistence);
+        executor.followed = false;
+        executor.endsRun = false;
+        executor.cancelResult = CancelRunResult.ALREADY_FINISHED;
+
+        newCancel(persistence, executor).execute();
+
+        assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(persistence.savedLogs).singleElement()
+                .satisfies(log -> assertThat(log.getContent()).contains("real outcome is unknown"));
+    }
+
+    private static CancelActivity newCancel(FakePersistence persistence, FakeExecutor executor) {
+        return new CancelActivity(
+                new CancelActivityCommand(ACTIVITY_UUID),
+                activity -> { },
+                persistence,
+                activityUuid -> persistence.activityStatus = ExecutionStatus.CANCELED,
+                executor,
+                new NoWaitPolling(),
+                new DirectTransactions()
+        );
+    }
+
+    /**
      * Stored activity with one task. Every read returns a fresh copy, as a detached read from the database would.
      */
     private static final class FakePersistence implements CancelActivityPersistenceOutboundPort {
@@ -227,6 +286,7 @@ class CancelActivityTest {
         private boolean followed = true;
         private boolean endsRun = true;
         private CancelRunResult cancelResult = CancelRunResult.POSTED;
+        private Optional<ExecutorRunStatus> runStatus = Optional.empty();
 
         FakeExecutor(FakePersistence persistence) {
             this.persistence = persistence;
@@ -249,6 +309,11 @@ class CancelActivityTest {
                 persistence.runCanceled();
             }
             return cancelResult;
+        }
+
+        @Override
+        public Optional<ExecutorRunStatus> readRunStatus(Task task) {
+            return runStatus;
         }
     }
 

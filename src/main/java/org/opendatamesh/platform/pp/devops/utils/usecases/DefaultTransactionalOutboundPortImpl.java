@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.SQLException;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -81,8 +82,8 @@ public class DefaultTransactionalOutboundPortImpl implements TransactionalOutbou
         for (int attempt = 1; ; attempt++) {
             try {
                 return transaction.get();
-            } catch (ConcurrencyFailureException conflict) {
-                if (attempt >= MAX_ATTEMPTS) {
+            } catch (RuntimeException conflict) {
+                if (!isSerializationConflict(conflict) || attempt >= MAX_ATTEMPTS) {
                     throw conflict;
                 }
                 logger.info("Transaction conflict on attempt {} of {}, retrying: {}", attempt, MAX_ATTEMPTS,
@@ -90,6 +91,28 @@ public class DefaultTransactionalOutboundPortImpl implements TransactionalOutbou
                 pause(attempt);
             }
         }
+    }
+
+    /**
+     * A conflict PostgreSQL resolves by aborting one transaction. Spring usually translates it to a
+     * {@link ConcurrencyFailureException}, but an abort raised at commit can reach here under another type
+     * (for example a {@code TransactionSystemException}), so the SQL state of the cause is checked too:
+     * 40001 is a serialization failure, 40P01 a deadlock.
+     */
+    static boolean isSerializationConflict(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConcurrencyFailureException) {
+                return true;
+            }
+            if (cause instanceof SQLException sql
+                    && ("40001".equals(sql.getSQLState()) || "40P01".equals(sql.getSQLState()))) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     private static void pause(int attempt) {
