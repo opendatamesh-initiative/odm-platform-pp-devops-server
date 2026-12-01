@@ -4,12 +4,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.opendatamesh.platform.pp.devops.activity.entities.Activity;
 import org.opendatamesh.platform.pp.devops.activity.entities.ExecutionStatus;
 import org.opendatamesh.platform.pp.devops.activity.entities.Task;
+import org.opendatamesh.platform.pp.devops.activity.entities.TaskLog;
 import org.opendatamesh.platform.pp.devops.exceptions.BadRequestException;
 import org.opendatamesh.platform.pp.devops.exceptions.InternalException;
 import org.opendatamesh.platform.pp.devops.exceptions.NotFoundException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
+import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundPort;
 import org.opendatamesh.platform.pp.devops.utils.usecases.UseCase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
@@ -17,6 +21,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Cancels every pending task. A running full-control task is asked to stop on its executor.
@@ -25,8 +30,15 @@ import java.util.List;
  * Record Task Status does, and this class only reads until the activity is terminal.
  * When every running task is full control, a task that has already left running may advance the activity,
  * and the wait still advances an open activity that has no running task.
+ * <p>
+ * After a cancel post, the wait also reads the run status of each full-control task it asked to stop. When the
+ * executor reports the run as ended while the task is still RUNNING, the cancel records that outcome itself.
+ * Execute Task's poll lives only in memory: after a DevOps restart nothing else would ever record it, and the
+ * activity could not be closed. Both writers record only a RUNNING task, so the outcome is written once.
  */
 class CancelActivity implements UseCase {
+
+    private static final Logger logger = LoggerFactory.getLogger(CancelActivity.class);
 
     private static final Duration PROVIDER_RUN_ID_DEADLINE = Duration.ofSeconds(300);
 
@@ -66,10 +78,13 @@ class CancelActivity implements UseCase {
         CancelClose close = runningTasks.stream().anyMatch(task -> task.kind() == RunningTaskKind.INSTRUMENTED)
                 ? CancelClose.RECORD_TASK_STATUS_CLOSES
                 : CancelClose.CANCEL_MAY_ADVANCE;
+        List<String> stoppedTaskUuids = new ArrayList<>();
         for (ClassifiedRunningTask task : runningTasks) {
-            stopRunningTask(task, close);
+            if (stopRunningTask(task, close)) {
+                stoppedTaskUuids.add(task.taskUuid());
+            }
         }
-        waitUntilActivityIsTerminal(close);
+        waitUntilActivityIsTerminal(close, stoppedTaskUuids);
     }
 
     private void validateCommand() {
@@ -122,18 +137,22 @@ class CancelActivity implements UseCase {
         return classified;
     }
 
-    private void stopRunningTask(ClassifiedRunningTask task, CancelClose close) {
-        switch (task.kind()) {
-            case INSTRUMENTED -> leaveInstrumentedTaskRunning();
+    /** Returns true when the executor was asked to stop the run, or answered that it had already ended. */
+    private boolean stopRunningTask(ClassifiedRunningTask task, CancelClose close) {
+        return switch (task.kind()) {
+            case INSTRUMENTED -> {
+                leaveInstrumentedTaskRunning();
+                yield false;
+            }
             case FULL_CONTROL -> stopFullControlTask(task.taskUuid(), close);
-        }
+        };
     }
 
     private void leaveInstrumentedTaskRunning() {
         // The task stays RUNNING. This cancel does not open an executor client and does not advance.
     }
 
-    private void stopFullControlTask(String taskUuid, CancelClose close) {
+    private boolean stopFullControlTask(String taskUuid, CancelClose close) {
         TaskSnapshot task = waitForProviderRunId(taskUuid);
         if (task.status() == ExecutionStatus.RUNNING && !StringUtils.hasText(task.providerRunId())) {
             throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
@@ -143,11 +162,12 @@ class CancelActivity implements UseCase {
             if (result == CancelRunResult.UNREACHABLE) {
                 throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
             }
-            return;
+            return true;
         }
         if (close == CancelClose.CANCEL_MAY_ADVANCE && !isTerminal(loadActivity(command.activityUuid()).getStatus())) {
             advancePort.advanceActivity(command.activityUuid());
         }
+        return false;
     }
 
     private TaskSnapshot waitForProviderRunId(String taskUuid) {
@@ -162,9 +182,10 @@ class CancelActivity implements UseCase {
         return task;
     }
 
-    private void waitUntilActivityIsTerminal(CancelClose close) {
+    private void waitUntilActivityIsTerminal(CancelClose close, List<String> stoppedTaskUuids) {
         int max = pollingPort.maxStatusReads();
         for (int read = 1; read <= max; read++) {
+            recordEndedRuns(stoppedTaskUuids);
             Activity activity = loadActivity(command.activityUuid());
             if (isTerminal(activity.getStatus())) {
                 presenter.presentCancelCompleted(activity);
@@ -183,6 +204,59 @@ class CancelActivity implements UseCase {
             }
         }
         throw new InternalException("Activity " + command.activityUuid() + " did not reach a terminal status");
+    }
+
+    private void recordEndedRuns(List<String> stoppedTaskUuids) {
+        for (String taskUuid : stoppedTaskUuids) {
+            TaskSnapshot task = readTask(taskUuid);
+            if (task.status() != ExecutionStatus.RUNNING) {
+                continue;
+            }
+            Task run = task.asTask(command.activityUuid());
+            ExecutorRunStatus runStatus = executorPort.readRunStatus(run).orElse(ExecutorRunStatus.RUNNING);
+            if (runStatus == ExecutorRunStatus.RUNNING) {
+                continue;
+            }
+            logger.info("Executor {} reports run {} of task {} as {} during cancel: recording it",
+                    task.executorName(), task.providerRunId(), taskUuid, runStatus);
+            recordRunOutcome(taskUuid, toExecutionStatus(runStatus), executorPort.readRunLog(run));
+        }
+    }
+
+    /**
+     * Same write as Execute Task's outcome: only a task that is still RUNNING changes. A serialization conflict
+     * means Execute Task wrote first, so it is ignored and the next read sees the terminal task.
+     */
+    private void recordRunOutcome(String taskUuid, ExecutionStatus status, Optional<TaskLog> log) {
+        try {
+            transactionalPort.doInTransaction(() -> {
+                Activity activity = persistencePort.findForUpdate(command.activityUuid());
+                Task persisted = findTask(activity, taskUuid);
+                if (persisted.getStatus() != ExecutionStatus.RUNNING) {
+                    return;
+                }
+                log.ifPresent(entry -> {
+                    entry.setTask(persisted);
+                    if (persisted.getLogs() == null) {
+                        persisted.setLogs(new ArrayList<>());
+                    }
+                    persisted.getLogs().add(entry);
+                });
+                persisted.setStatus(status);
+                persisted.setFinishedAt(now());
+                persistencePort.save(activity);
+            });
+        } catch (RuntimeException writeFailed) {
+            logger.warn("Could not record the ended run of task {} during cancel", taskUuid, writeFailed);
+        }
+    }
+
+    private static ExecutionStatus toExecutionStatus(ExecutorRunStatus runStatus) {
+        return switch (runStatus) {
+            case SUCCEEDED -> ExecutionStatus.SUCCEEDED;
+            case CANCELED -> ExecutionStatus.CANCELED;
+            default -> ExecutionStatus.FAILED;
+        };
     }
 
     private Activity loadActivity(String activityUuid) {
