@@ -17,7 +17,6 @@ import org.opendatamesh.platform.pp.devops.utils.services.GenericMappedAndFilter
 import org.opendatamesh.platform.pp.devops.utils.services.TransactionHandler;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.opendatamesh.platform.pp.devops.utils.entities.StoredTextLimits;
@@ -69,22 +68,9 @@ public class ActivityServiceImpl
 
     @Override
     public Page<ActivityRes> findAllResourcesFiltered(Pageable pageable, ActivitySearchOptions filters) {
-        Pageable stable = withUniqueTiebreaker(pageable);
         return transactionHandler.runInTransaction(() ->
-                findAllFiltered(stable, filters).map(activityMapper::toResWithoutTasks)
+                findAllFiltered(pageable, filters).map(activityMapper::toResWithoutTasks)
         );
-    }
-
-    /**
-     * Pages are cut with LIMIT/OFFSET: rows that tie on the requested sort (every execution of an activity
-     * shares its sort order) would come back in any order, so a page could repeat or skip some. The uuid
-     * makes the order total.
-     */
-    private static Pageable withUniqueTiebreaker(Pageable pageable) {
-        if (pageable == null || pageable.isUnpaged() || pageable.getSort().getOrderFor("uuid") != null) {
-            return pageable;
-        }
-        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), pageable.getSort().and(Sort.by("uuid")));
     }
 
     @Override

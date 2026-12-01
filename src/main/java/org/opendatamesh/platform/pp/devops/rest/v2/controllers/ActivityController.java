@@ -89,10 +89,10 @@ public class ActivityController {
     public Page<ActivityRes> searchActivities(
             @Parameter(description = "Search options for filtering activities")
             ActivitySearchOptions searchOptions,
-            @Parameter(description = "Pagination and sorting parameters. Default sort is by sortOrder in ascending order. "
+            @Parameter(description = "Pagination and sorting parameters. Default sort is by sortOrder, then createdAt, in ascending order. "
                     + "Valid sort properties are: uuid, dataProductVersionUuid, dataProductFqn, dataProductVersionNumber, "
                     + "name, sortOrder, status, startedAt, finishedAt, createdAt, updatedAt")
-            @PageableDefault(page = 0, size = 20, sort = "sortOrder", direction = Sort.Direction.ASC)
+            @PageableDefault(page = 0, size = 20, sort = {"sortOrder", "createdAt"}, direction = Sort.Direction.ASC)
             Pageable pageable
     ) {
         return activityService.findAllResourcesFiltered(pageable, searchOptions);
