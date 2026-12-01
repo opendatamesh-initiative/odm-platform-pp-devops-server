@@ -145,14 +145,16 @@ class CancelActivity implements UseCase {
      * or after its follower stopped on an error), nobody else will record how it ended, so the cancel closes it.
      */
     private void stopFullControlTask(String taskUuid, CancelClose close) {
-        TaskSnapshot task = waitForProviderRunId(taskUuid);
+        // Execute Task registers the follow before the task becomes RUNNING, so an unfollowed RUNNING task has
+        // nobody left to store its provider run id: waiting for it would only delay the close.
+        boolean followed = executorPort.isRunFollowed(taskUuid);
+        TaskSnapshot task = followed ? waitForProviderRunId(taskUuid) : readTask(taskUuid);
         if (task.status() != ExecutionStatus.RUNNING) {
             if (close == CancelClose.CANCEL_MAY_ADVANCE && !isTerminal(loadActivity(command.activityUuid()).getStatus())) {
                 advancePort.advanceActivity(command.activityUuid());
             }
             return;
         }
-        boolean followed = executorPort.isRunFollowed(taskUuid);
         if (!StringUtils.hasText(task.providerRunId())) {
             if (followed) {
                 throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
@@ -162,10 +164,19 @@ class CancelActivity implements UseCase {
             return;
         }
         CancelRunResult result = executorPort.cancelRun(task.asTask(command.activityUuid()));
-        if (result == CancelRunResult.UNREACHABLE) {
-            throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
-        }
         if (followed) {
+            if (result == CancelRunResult.UNREACHABLE) {
+                throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
+            }
+            return;
+        }
+        // Nobody follows the run, so a failed stop cannot be retried by anyone either. The usual cause is a
+        // DevOps restart: the executor secrets were held in memory and the executor now refuses the call.
+        if (result == CancelRunResult.UNREACHABLE) {
+            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, "The task is marked FAILED by the cancel: DevOps"
+                    + " was no longer following run " + task.providerRunId() + " and executor " + task.executorName()
+                    + " could not be asked to stop it (after a DevOps restart the executor secrets are lost). The run"
+                    + " may still be going on, or may have ended, on the provider.");
             return;
         }
         if (result == CancelRunResult.POSTED) {

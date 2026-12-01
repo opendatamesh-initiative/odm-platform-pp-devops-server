@@ -76,24 +76,26 @@ class ExecuteTask implements UseCase {
     @Override
     public void execute() {
         validateCommand();
-        StartedTask started = transactionalPort.doInTransactionWithResults(ignored -> startTaskExecution(), null);
-        if (started == null) {
-            return;
-        }
-        Task task = started.task();
-        if (started.ended()) {
-            presenter.presentTaskExecuted(task);
-            advancePort.advanceActivity(task.getActivity().getUuid());
-            return;
-        }
-        if (started.mode() != ExecutionMode.FULL_CONTROL) {
-            // Instrumented: the CLI reports logs, results and the final status.
-            presenter.presentTaskExecuted(task);
-            return;
-        }
-        // Cancel reads this to know that the outcome of this run will be recorded here.
-        executorPort.followStarted(task.getUuid());
+        // Cancel reads this to know that the outcome of this run will be recorded here. It is registered before
+        // the task can become RUNNING, so a cancel never sees a RUNNING task of this instance as unfollowed.
+        executorPort.followStarted(command.taskUuid());
+        Task task;
         try {
+            StartedTask started = transactionalPort.doInTransactionWithResults(ignored -> startTaskExecution(), null);
+            if (started == null) {
+                return;
+            }
+            task = started.task();
+            if (started.ended()) {
+                presenter.presentTaskExecuted(task);
+                advancePort.advanceActivity(task.getActivity().getUuid());
+                return;
+            }
+            if (started.mode() != ExecutionMode.FULL_CONTROL) {
+                // Instrumented: the CLI reports logs, results and the final status.
+                presenter.presentTaskExecuted(task);
+                return;
+            }
             if (startRun(task)) {
                 // This pipeline uploads its own task results before the executor reports a terminal status.
                 RunOutcome outcome = followRunUntilItEnds(task);
@@ -104,7 +106,7 @@ class ExecuteTask implements UseCase {
                 recordRunOutcome(task, outcome.status(), logs);
             }
         } finally {
-            executorPort.followEnded(task.getUuid());
+            executorPort.followEnded(command.taskUuid());
         }
         presenter.presentTaskExecuted(task);
         advancePort.advanceActivity(task.getActivity().getUuid());

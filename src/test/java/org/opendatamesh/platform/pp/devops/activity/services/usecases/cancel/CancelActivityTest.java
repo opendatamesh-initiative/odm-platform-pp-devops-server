@@ -7,6 +7,7 @@ import org.opendatamesh.platform.pp.devops.activity.entities.Activity;
 import org.opendatamesh.platform.pp.devops.activity.entities.ExecutionStatus;
 import org.opendatamesh.platform.pp.devops.activity.entities.Task;
 import org.opendatamesh.platform.pp.devops.activity.entities.TaskLog;
+import org.opendatamesh.platform.pp.devops.exceptions.InternalException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundPort;
 
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Cancel Activity with hand-written ports: what the use case hands to the executor port for a running task.
@@ -101,6 +103,67 @@ class CancelActivityTest {
     }
 
     /**
+     * Scenario: A run nobody follows is closed even when the executor refuses the stop
+     *   Given a full-control task is RUNNING with a provider run id
+     *   And no DevOps follower records its outcome, because DevOps restarted and lost the executor secrets
+     *   When the user cancels the activity and the executor cannot be asked to stop the run
+     *   Then the cancel marks the task FAILED, with the lost secrets as the likely reason in its logs
+     *   And advances the activity instead of answering an error
+     */
+    @Test
+    void whenUnfollowedRunCannotBeStoppedThenCancelClosesItAsFailed() throws Exception {
+        FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
+        FakeExecutor executor = new FakeExecutor(persistence);
+        executor.followed = false;
+        executor.endsRun = false;
+        executor.cancelResult = CancelRunResult.UNREACHABLE;
+        List<Activity> presented = new ArrayList<>();
+
+        new CancelActivity(
+                new CancelActivityCommand(ACTIVITY_UUID),
+                presented::add,
+                persistence,
+                activityUuid -> persistence.activityStatus = ExecutionStatus.FAILED,
+                executor,
+                new NoWaitPolling(),
+                new DirectTransactions()
+        ).execute();
+
+        assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(persistence.savedLogs).singleElement()
+                .satisfies(log -> assertThat(log.getContent()).contains("executor secrets are lost"));
+        assertThat(presented).singleElement()
+                .satisfies(activity -> assertThat(activity.getStatus()).isEqualTo(ExecutionStatus.FAILED));
+    }
+
+    /**
+     * Scenario: A followed run whose executor cannot be reached still fails the cancel
+     *   Given a full-control task is RUNNING and this DevOps instance follows its run
+     *   When the user cancels the activity and the executor cannot be reached
+     *   Then the cancel answers an error and leaves the task RUNNING for its follower to record
+     */
+    @Test
+    void whenFollowedRunCannotBeStoppedThenCancelFails() throws Exception {
+        FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
+        FakeExecutor executor = new FakeExecutor(persistence);
+        executor.endsRun = false;
+        executor.cancelResult = CancelRunResult.UNREACHABLE;
+
+        assertThatThrownBy(() -> new CancelActivity(
+                new CancelActivityCommand(ACTIVITY_UUID),
+                activity -> { },
+                persistence,
+                activityUuid -> { },
+                executor,
+                new NoWaitPolling(),
+                new DirectTransactions()
+        ).execute())
+                .isInstanceOf(InternalException.class)
+                .hasMessageContaining("could not be canceled");
+        assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.RUNNING);
+    }
+
+    /**
      * Stored activity with one task. Every read returns a fresh copy, as a detached read from the database would.
      */
     private static final class FakePersistence implements CancelActivityPersistenceOutboundPort {
@@ -163,6 +226,7 @@ class CancelActivityTest {
         private final List<Task> canceled = new ArrayList<>();
         private boolean followed = true;
         private boolean endsRun = true;
+        private CancelRunResult cancelResult = CancelRunResult.POSTED;
 
         FakeExecutor(FakePersistence persistence) {
             this.persistence = persistence;
@@ -184,7 +248,7 @@ class CancelActivityTest {
             if (endsRun) {
                 persistence.runCanceled();
             }
-            return CancelRunResult.POSTED;
+            return cancelResult;
         }
     }
 
