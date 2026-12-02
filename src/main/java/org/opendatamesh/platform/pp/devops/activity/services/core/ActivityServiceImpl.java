@@ -47,8 +47,8 @@ public class ActivityServiceImpl
     private TransactionHandler transactionHandler;
 
     @Override
-    public void updateTaskFollowLease(String taskUuid, Timestamp until) {
-        activitiesRepository.updateTaskFollowLease(taskUuid, until);
+    public void updateTaskRunPollingExpiry(String taskUuid, Timestamp until) {
+        activitiesRepository.updateTaskRunPollingExpiry(taskUuid, until);
     }
 
     @Override

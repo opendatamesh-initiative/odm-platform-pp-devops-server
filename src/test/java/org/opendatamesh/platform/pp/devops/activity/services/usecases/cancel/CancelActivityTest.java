@@ -72,9 +72,9 @@ class CancelActivityTest {
     /**
      * Feature: Cancel an activity
      *
-     * Scenario: A running full-control task that DevOps no longer follows is closed by the cancel
+     * Scenario: A running full-control task that DevOps no longer polls is closed by the cancel
      *   Given a full-control task is RUNNING with a provider run id
-     *   And its follow lease has expired: no DevOps instance records its outcome (for example after a restart)
+     *   And its run polling has expired: no DevOps instance records its outcome (for example after a restart)
      *   When the user cancels the activity and the executor accepts the stop
      *   Then the cancel marks the task CANCELED with the reason in its logs
      *   And advances the activity, which ends CANCELED
@@ -83,7 +83,7 @@ class CancelActivityTest {
     void whenRunningTaskIsNoLongerFollowedThenCancelClosesItAndAdvances() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        persistence.followed = false;
+        persistence.polled = false;
         executor.endsRun = false;
         List<Activity> presented = new ArrayList<>();
 
@@ -106,18 +106,18 @@ class CancelActivityTest {
     }
 
     /**
-     * Scenario: A run nobody follows is closed even when the executor refuses the stop
+     * Scenario: A run nobody polls is closed even when the executor refuses the stop
      *   Given a full-control task is RUNNING with a provider run id
-     *   And no DevOps follower records its outcome, because DevOps restarted and lost the executor secrets
+     *   And no DevOps poller records its outcome, because DevOps restarted and lost the executor secrets
      *   When the user cancels the activity and the executor cannot be asked to stop the run
      *   Then the cancel marks the task FAILED, with the lost secrets as the likely reason in its logs
      *   And advances the activity instead of answering an error
      */
     @Test
-    void whenUnfollowedRunCannotBeStoppedThenCancelClosesItAsFailed() throws Exception {
+    void whenUnpolledRunCannotBeStoppedThenCancelClosesItAsFailed() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        persistence.followed = false;
+        persistence.polled = false;
         executor.endsRun = false;
         executor.cancelResult = CancelRunResult.UNREACHABLE;
         List<Activity> presented = new ArrayList<>();
@@ -140,10 +140,10 @@ class CancelActivityTest {
     }
 
     /**
-     * Scenario: A followed run whose executor cannot be reached still fails the cancel
-     *   Given a full-control task is RUNNING and this DevOps instance follows its run
+     * Scenario: A polled run whose executor cannot be reached still fails the cancel
+     *   Given a full-control task is RUNNING and this DevOps instance polls its run
      *   When the user cancels the activity and the executor cannot be reached
-     *   Then the cancel answers an error and leaves the task RUNNING for its follower to record
+     *   Then the cancel answers an error and leaves the task RUNNING for its poller to record
      */
     @Test
     void whenFollowedRunCannotBeStoppedThenCancelFails() throws Exception {
@@ -167,17 +167,17 @@ class CancelActivityTest {
     }
 
     /**
-     * Scenario: An unfollowed run that already ended is recorded with its real outcome
-     *   Given a full-control task is RUNNING and no DevOps follower records its outcome
+     * Scenario: An unpolled run that already ended is recorded with its real outcome
+     *   Given a full-control task is RUNNING and no DevOps poller records its outcome
      *   And the run has already ended with SUCCEEDED, and the executor can still be read
      *   When the user cancels the activity
      *   Then the task is marked SUCCEEDED with the reason in its logs
      */
     @Test
-    void whenUnfollowedRunAlreadyEndedThenCancelRecordsItsRealOutcome() throws Exception {
+    void whenUnpolledRunAlreadyEndedThenCancelRecordsItsRealOutcome() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        persistence.followed = false;
+        persistence.polled = false;
         executor.endsRun = false;
         executor.cancelResult = CancelRunResult.ALREADY_FINISHED;
         executor.runStatus = Optional.of(ExecutorRunStatus.SUCCEEDED);
@@ -190,17 +190,17 @@ class CancelActivityTest {
     }
 
     /**
-     * Scenario: An unfollowed run that already ended, whose status cannot be read, is marked FAILED
-     *   Given a full-control task is RUNNING and no DevOps follower records its outcome
+     * Scenario: An unpolled run that already ended, whose status cannot be read, is marked FAILED
+     *   Given a full-control task is RUNNING and no DevOps poller records its outcome
      *   And the run has already ended, but the executor cannot tell how
      *   When the user cancels the activity
      *   Then the task is marked FAILED, with an unknown outcome in its logs
      */
     @Test
-    void whenUnfollowedRunAlreadyEndedAndStatusUnreadableThenCancelMarksItFailed() throws Exception {
+    void whenUnpolledRunAlreadyEndedAndStatusUnreadableThenCancelMarksItFailed() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        persistence.followed = false;
+        persistence.polled = false;
         executor.endsRun = false;
         executor.cancelResult = CancelRunResult.ALREADY_FINISHED;
 
@@ -232,7 +232,7 @@ class CancelActivityTest {
         private ExecutionStatus activityStatus = ExecutionStatus.RUNNING;
         private ExecutionStatus taskStatus = ExecutionStatus.RUNNING;
         private List<TaskLog> savedLogs = List.of();
-        private boolean followed = true;
+        private boolean polled = true;
 
         FakePersistence(JsonNode executorParameters) {
             this.executorParameters = executorParameters;
@@ -273,8 +273,8 @@ class CancelActivityTest {
             task.setExecutorName("gitlab");
             task.setExecutorParameters(executorParameters.deepCopy());
             task.setProviderRunId("42");
-            // A follower renews the lease ahead of now; an expired lease means nobody follows the run.
-            task.setFollowLeaseUntil(new Timestamp(System.currentTimeMillis() + (followed ? 600_000 : -1_000)));
+            // A poller keeps the expiry ahead of now; a past expiry means nobody polls the run.
+            task.setRunPollingExpiresAt(new Timestamp(System.currentTimeMillis() + (polled ? 600_000 : -1_000)));
             activity.setTasks(new ArrayList<>(List.of(task)));
             return activity;
         }

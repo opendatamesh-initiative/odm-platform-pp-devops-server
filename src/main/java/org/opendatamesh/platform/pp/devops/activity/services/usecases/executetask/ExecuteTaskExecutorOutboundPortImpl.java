@@ -39,7 +39,7 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
     /** Bounds an executor error body copied into the task logs. */
     private static final int MAX_FAILURE_CHARS = 4000;
 
-    private static final Duration FOLLOW_LEASE_MARGIN = Duration.ofMinutes(4);
+    private static final Duration RUN_POLLING_MARGIN = Duration.ofMinutes(4);
 
     private final ExecutorServicesProperties executorServicesProperties;
     private final ExecutorClientFactory executorClientFactory;
@@ -61,9 +61,9 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
     }
 
     @Override
-    public Duration followLease() {
+    public Duration runPollingValidity() {
         // Two polling intervals plus the time two slow executor calls can take (60 s connect, 60 s answer each).
-        return executorServicesProperties.getPollingInterval().multipliedBy(2).plus(FOLLOW_LEASE_MARGIN);
+        return executorServicesProperties.getPollingInterval().multipliedBy(2).plus(RUN_POLLING_MARGIN);
     }
 
     @Override

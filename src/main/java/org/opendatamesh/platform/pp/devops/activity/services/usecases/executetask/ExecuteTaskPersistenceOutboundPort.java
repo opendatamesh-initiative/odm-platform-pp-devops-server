@@ -9,6 +9,6 @@ interface ExecuteTaskPersistenceOutboundPort {
 
     Activity save(Activity activity);
 
-    /** Sets the follow lease of the task, or clears it with {@code null}. */
-    void updateFollowLease(String taskUuid, Timestamp until);
+    /** Sets when the polling of the task's run expires, or clears it with {@code null}. */
+    void updateRunPollingExpiry(String taskUuid, Timestamp until);
 }

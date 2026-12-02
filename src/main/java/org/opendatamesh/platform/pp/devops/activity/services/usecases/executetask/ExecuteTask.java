@@ -91,8 +91,8 @@ class ExecuteTask implements UseCase {
             presenter.presentTaskExecuted(task);
             return;
         }
-        // The follow lease, taken with RUNNING, tells cancel (on any instance) that this run's outcome will be
-        // recorded here. It is renewed before every status read and released when following stops.
+        // The run polling expiry, set with RUNNING, tells cancel (on any instance) that this run is being polled and
+        // its outcome will be recorded here. It is pushed forward before every status read and cleared at the end.
         try {
             if (startRun(task)) {
                 // This pipeline uploads its own task results before the executor reports a terminal status.
@@ -104,7 +104,7 @@ class ExecuteTask implements UseCase {
                 recordRunOutcome(task, outcome.status(), logs);
             }
         } finally {
-            updateFollowLease(task, null);
+            updateRunPollingExpiry(task, null);
         }
         presenter.presentTaskExecuted(task);
         advancePort.advanceActivity(task.getActivity().getUuid());
@@ -154,7 +154,7 @@ class ExecuteTask implements UseCase {
         } else {
             task.setStatus(ExecutionStatus.RUNNING);
             if (mode == ExecutionMode.FULL_CONTROL) {
-                task.setFollowLeaseUntil(leaseEnd());
+                task.setRunPollingExpiresAt(runPollingExpiry());
             }
         }
         persistencePort.save(activity);
@@ -226,7 +226,7 @@ class ExecuteTask implements UseCase {
         int max = executorPort.maxStatusReads();
         String lastReadFailure = null;
         for (int attempt = 1; attempt <= max; attempt++) {
-            updateFollowLease(task, leaseEnd());
+            updateRunPollingExpiry(task, runPollingExpiry());
             ExecuteTaskExecutorOutboundPort.StatusRead read;
             try {
                 read = executorPort.readRunStatus(task);
@@ -324,17 +324,17 @@ class ExecuteTask implements UseCase {
         task.setFinishedAt(finishedAt);
     }
 
-    private Timestamp leaseEnd() {
-        return new Timestamp(System.currentTimeMillis() + executorPort.followLease().toMillis());
+    private Timestamp runPollingExpiry() {
+        return new Timestamp(System.currentTimeMillis() + executorPort.runPollingValidity().toMillis());
     }
 
-    /** A lease that cannot be written does not stop the run from being followed: it only expires sooner. */
-    private void updateFollowLease(Task task, Timestamp until) {
+    /** An expiry that cannot be written does not stop the polling: the stored expiry only passes sooner. */
+    private void updateRunPollingExpiry(Task task, Timestamp until) {
         try {
-            transactionalPort.doInTransaction(() -> persistencePort.updateFollowLease(task.getUuid(), until));
-        } catch (RuntimeException leaseFailed) {
-            logger.warn("Could not {} the follow lease of task {}", until == null ? "release" : "renew",
-                    task.getUuid(), leaseFailed);
+            transactionalPort.doInTransaction(() -> persistencePort.updateRunPollingExpiry(task.getUuid(), until));
+        } catch (RuntimeException expiryFailed) {
+            logger.warn("Could not {} the run polling expiry of task {}", until == null ? "clear" : "extend",
+                    task.getUuid(), expiryFailed);
         }
     }
 

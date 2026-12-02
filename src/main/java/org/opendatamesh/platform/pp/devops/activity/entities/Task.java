@@ -62,11 +62,12 @@ public class Task extends VersionedEntity {
     private Timestamp finishedAt;
 
     /**
-     * Until when a DevOps instance is following this task's run and will record its outcome. Renewed at every
-     * status read and cleared when the follower stops; a past or empty value means nobody follows the run.
+     * When DevOps's polling of this full-control task's run expires. While it is in the future, a DevOps instance
+     * is polling the run's status and will record its outcome. The poller pushes it forward before every status
+     * read and clears it when it stops polling; a past or empty value means nobody is polling the run.
      */
-    @Column(name = "follow_lease_until")
-    private Timestamp followLeaseUntil;
+    @Column(name = "run_polling_expires_at")
+    private Timestamp runPollingExpiresAt;
 
     @Column(name = "executor_name", length = 255)
     private String executorName;
@@ -164,12 +165,12 @@ public class Task extends VersionedEntity {
         this.finishedAt = finishedAt;
     }
 
-    public Timestamp getFollowLeaseUntil() {
-        return followLeaseUntil;
+    public Timestamp getRunPollingExpiresAt() {
+        return runPollingExpiresAt;
     }
 
-    public void setFollowLeaseUntil(Timestamp followLeaseUntil) {
-        this.followLeaseUntil = followLeaseUntil;
+    public void setRunPollingExpiresAt(Timestamp runPollingExpiresAt) {
+        this.runPollingExpiresAt = runPollingExpiresAt;
     }
 
     public String getExecutorName() {

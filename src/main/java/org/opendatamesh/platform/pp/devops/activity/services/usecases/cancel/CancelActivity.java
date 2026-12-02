@@ -29,8 +29,8 @@ import java.util.List;
  * Record Task Status does, and this class only reads until the activity is terminal.
  * When every running task is full control, a task that has already left running may advance the activity,
  * and the wait still advances an open activity that has no running task.
- * A running full-control task that no DevOps instance follows any more (its follow lease has expired: after a
- * restart, or after its follower stopped on an error) is closed by the cancel itself, with the reason in its logs;
+ * A running full-control task that no DevOps instance polls any more (its run polling has expired: after a
+ * restart, or after its poller stopped on an error) is closed by the cancel itself, with the reason in its logs;
  * so is a running task whose executor is no longer declared.
  */
 class CancelActivity implements UseCase {
@@ -140,7 +140,7 @@ class CancelActivity implements UseCase {
         switch (task.kind()) {
             case INSTRUMENTED -> leaveInstrumentedTaskRunning();
             case FULL_CONTROL -> stopFullControlTask(task.taskUuid(), close);
-            case UNDECLARED_EXECUTOR -> closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED, RESULT_UNKNOWN,
+            case UNDECLARED_EXECUTOR -> closeUnpolledTask(task.taskUuid(), ExecutionStatus.FAILED, RESULT_UNKNOWN,
                     "its executor is no longer declared, so the run could not be asked to stop");
         }
     }
@@ -150,15 +150,15 @@ class CancelActivity implements UseCase {
     }
 
     /**
-     * Asks the executor to stop the run. When no instance holds the task's follow lease any more (after a restart,
-     * or after its follower stopped on an error), nobody else will record how it ended, so the cancel closes it.
+     * Asks the executor to stop the run. When no instance polls the run any more (its run polling has expired: after
+     * a restart, or after its poller stopped on an error), nobody else will record how it ended, so the cancel closes it.
      */
     private void stopFullControlTask(String taskUuid, CancelClose close) {
-        // Execute Task takes the follow lease in the same transaction that makes the task RUNNING, so a RUNNING task
-        // without a valid lease has nobody left to store its provider run id: waiting for it would only delay the close.
+        // Execute Task sets the run polling expiry in the same transaction that makes the task RUNNING, so a RUNNING
+        // task whose polling has expired has nobody left to store its provider run id: waiting would only delay the close.
         TaskSnapshot snapshot = readTask(taskUuid);
-        boolean followed = snapshot.isFollowed();
-        TaskSnapshot task = followed ? waitForProviderRunId(taskUuid) : snapshot;
+        boolean polled = snapshot.isRunBeingPolled();
+        TaskSnapshot task = polled ? waitForProviderRunId(taskUuid) : snapshot;
         if (task.status() != ExecutionStatus.RUNNING) {
             if (close == CancelClose.CANCEL_MAY_ADVANCE && !isTerminal(loadActivity(command.activityUuid()).getStatus())) {
                 advancePort.advanceActivity(command.activityUuid());
@@ -166,48 +166,48 @@ class CancelActivity implements UseCase {
             return;
         }
         if (!StringUtils.hasText(task.providerRunId())) {
-            if (followed) {
+            if (polled) {
                 throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
             }
-            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, RESULT_UNKNOWN,
-                    "it was RUNNING without a provider run id and nobody was following it");
+            closeUnpolledTask(taskUuid, ExecutionStatus.FAILED, RESULT_UNKNOWN,
+                    "it was RUNNING without a provider run id and nobody was polling it");
             return;
         }
         CancelRunResult result = executorPort.cancelRun(task.asTask(command.activityUuid()));
-        if (followed) {
+        if (polled) {
             if (result == CancelRunResult.UNREACHABLE) {
                 throw new InternalException("Activity " + command.activityUuid() + " running task could not be canceled");
             }
             return;
         }
-        // Nobody follows the run, so a failed stop cannot be retried by anyone either. The usual cause is a
+        // Nobody polls the run, so a failed stop cannot be retried by anyone either. The usual cause is a
         // DevOps restart: the executor secrets were held in memory and the executor now refuses the call.
         if (result == CancelRunResult.UNREACHABLE) {
-            closeUnfollowedTask(taskUuid, ExecutionStatus.FAILED, RESULT_UNKNOWN, "nobody was following run "
+            closeUnpolledTask(taskUuid, ExecutionStatus.FAILED, RESULT_UNKNOWN, "nobody was polling run "
                     + task.providerRunId() + " and executor " + task.executorName() + " could not be asked to stop it"
                     + " (after a restart the executor secrets are lost); the run may still be going on");
             return;
         }
         if (result == CancelRunResult.POSTED) {
-            closeUnfollowedTask(taskUuid, ExecutionStatus.CANCELED, CANCELED_BY_USER, "executor "
-                    + task.executorName() + " accepted to stop run " + task.providerRunId() + ", which nobody was following");
+            closeUnpolledTask(taskUuid, ExecutionStatus.CANCELED, CANCELED_BY_USER, "executor "
+                    + task.executorName() + " accepted to stop run " + task.providerRunId() + ", which nobody was polling");
         } else {
-            closeEndedUnfollowedTask(task);
+            closeEndedUnpolledTask(task);
         }
     }
 
     /** Records how the run really ended when the executor can still tell, FAILED with the reason otherwise. */
-    private void closeEndedUnfollowedTask(TaskSnapshot task) {
+    private void closeEndedUnpolledTask(TaskSnapshot task) {
         ExecutionStatus status = executorPort.readRunStatus(task.asTask(command.activityUuid()))
                 .map(CancelActivity::toTerminalStatus)
                 .orElse(null);
         if (status != null) {
-            closeUnfollowedTask(task.taskUuid(), status, ALREADY_FINISHED, "run " + task.providerRunId()
-                    + " had already ended with " + status + " while nobody was following it");
+            closeUnpolledTask(task.taskUuid(), status, ALREADY_FINISHED, "run " + task.providerRunId()
+                    + " had already ended with " + status + " while nobody was polling it");
             return;
         }
-        closeUnfollowedTask(task.taskUuid(), ExecutionStatus.FAILED, RESULT_UNKNOWN, "run " + task.providerRunId()
-                + " had already ended while nobody was following it, and its status could not be read");
+        closeUnpolledTask(task.taskUuid(), ExecutionStatus.FAILED, RESULT_UNKNOWN, "run " + task.providerRunId()
+                + " had already ended while nobody was polling it, and its status could not be read");
     }
 
     private static ExecutionStatus toTerminalStatus(ExecutorRunStatus runStatus) {
@@ -223,7 +223,7 @@ class CancelActivity implements UseCase {
      * Closes a task nobody else will record. The user reads {@code userMessage} in the task logs; the
      * technical reason stays in the service log, for whoever operates DevOps.
      */
-    private void closeUnfollowedTask(String taskUuid, ExecutionStatus status, String userMessage, String technicalReason) {
+    private void closeUnpolledTask(String taskUuid, ExecutionStatus status, String userMessage, String technicalReason) {
         logger.warn("Cancel of activity {} closes task {} as {}: {}", command.activityUuid(), taskUuid, status,
                 technicalReason);
         String reason = userMessage;
@@ -292,7 +292,7 @@ class CancelActivity implements UseCase {
         Activity activity = loadActivity(command.activityUuid());
         Task task = findTask(activity, taskUuid);
         return new TaskSnapshot(task.getUuid(), task.getExecutorName(), task.getExecutorParameters(),
-                task.getProviderRunId(), task.getStatus(), task.getFollowLeaseUntil());
+                task.getProviderRunId(), task.getStatus(), task.getRunPollingExpiresAt());
     }
 
     private Task findTask(Activity activity, String taskUuid) {
@@ -351,11 +351,11 @@ class CancelActivity implements UseCase {
     }
 
     private record TaskSnapshot(String taskUuid, String executorName, JsonNode executorParameters,
-                                String providerRunId, ExecutionStatus status, Timestamp followLeaseUntil) {
+                                String providerRunId, ExecutionStatus status, Timestamp runPollingExpiresAt) {
 
-        /** A DevOps instance (this one or another) holds a valid lease: it will record how the run ends. */
-        private boolean isFollowed() {
-            return followLeaseUntil != null && followLeaseUntil.getTime() > System.currentTimeMillis();
+        /** A DevOps instance (this one or another) is polling the run: it will record how the run ends. */
+        private boolean isRunBeingPolled() {
+            return runPollingExpiresAt != null && runPollingExpiresAt.getTime() > System.currentTimeMillis();
         }
 
         private Task asTask(String activityUuid) {

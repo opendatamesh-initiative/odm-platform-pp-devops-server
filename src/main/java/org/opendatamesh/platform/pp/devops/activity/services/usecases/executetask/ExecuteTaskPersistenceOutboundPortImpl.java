@@ -30,7 +30,7 @@ class ExecuteTaskPersistenceOutboundPortImpl implements ExecuteTaskPersistenceOu
     }
 
     @Override
-    public void updateFollowLease(String taskUuid, Timestamp until) {
-        activityService.updateTaskFollowLease(taskUuid, until);
+    public void updateRunPollingExpiry(String taskUuid, Timestamp until) {
+        activityService.updateTaskRunPollingExpiry(taskUuid, until);
     }
 }

@@ -14,10 +14,10 @@ interface ExecuteTaskExecutorOutboundPort {
     ExecutionMode findExecutionMode(String executorName);
 
     /**
-     * How long a follow lease lasts: long enough to cover one wait between status reads and one slow executor
-     * call, so a lease taken before a read is still valid when the next read renews it.
+     * How far ahead the run polling expiry is set: long enough to cover one wait between status reads and slow
+     * executor calls, so an expiry set before a read has not passed when the next read pushes it forward.
      */
-    Duration followLease();
+    Duration runPollingValidity();
 
     String startRun(Task task, Map<String, String> resolvedPipelineParameters);
 

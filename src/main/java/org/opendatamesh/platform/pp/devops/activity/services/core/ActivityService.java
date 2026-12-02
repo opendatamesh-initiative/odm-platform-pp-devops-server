@@ -10,7 +10,7 @@ import org.opendatamesh.platform.pp.devops.utils.services.GenericMappedAndFilter
 public interface ActivityService extends GenericMappedAndFilteredCrudService<ActivitySearchOptions, ActivityRes, Activity, String> {
 
     /**
-     * Sets (or clears, with {@code null}) the follow lease of a task. Runs in the caller's transaction.
+     * Sets when the polling of a task's run expires, or clears it with {@code null}. Runs in the caller's transaction.
      */
-    void updateTaskFollowLease(String taskUuid, Timestamp until);
+    void updateTaskRunPollingExpiry(String taskUuid, Timestamp until);
 }

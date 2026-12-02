@@ -20,10 +20,10 @@ import java.util.Collection;
 
 public interface ActivitiesRepository extends PagingAndSortingAndSpecificationExecutorRepository<Activity, String> {
 
-    /** Sets the follow lease of one task without loading its activity. */
+    /** Sets when the polling of one task's run expires, without loading its activity. */
     @Modifying
-    @Query("update Task t set t.followLeaseUntil = :until where t.uuid = :taskUuid")
-    int updateTaskFollowLease(@Param("taskUuid") String taskUuid, @Param("until") Timestamp until);
+    @Query("update Task t set t.runPollingExpiresAt = :until where t.uuid = :taskUuid")
+    int updateTaskRunPollingExpiry(@Param("taskUuid") String taskUuid, @Param("until") Timestamp until);
 
     class Specs extends SpecsUtils {
 
