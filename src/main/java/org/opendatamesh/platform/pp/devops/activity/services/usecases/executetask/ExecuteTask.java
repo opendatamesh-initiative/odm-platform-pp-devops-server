@@ -76,26 +76,24 @@ class ExecuteTask implements UseCase {
     @Override
     public void execute() {
         validateCommand();
-        // Cancel reads this to know that the outcome of this run will be recorded here. It is registered before
-        // the task can become RUNNING, so a cancel never sees a RUNNING task of this instance as unfollowed.
-        executorPort.followStarted(command.taskUuid());
-        Task task;
+        StartedTask started = transactionalPort.doInTransactionWithResults(ignored -> startTaskExecution(), null);
+        if (started == null) {
+            return;
+        }
+        Task task = started.task();
+        if (started.ended()) {
+            presenter.presentTaskExecuted(task);
+            advancePort.advanceActivity(task.getActivity().getUuid());
+            return;
+        }
+        if (started.mode() != ExecutionMode.FULL_CONTROL) {
+            // Instrumented: the CLI reports logs, results and the final status.
+            presenter.presentTaskExecuted(task);
+            return;
+        }
+        // The follow lease, taken with RUNNING, tells cancel (on any instance) that this run's outcome will be
+        // recorded here. It is renewed before every status read and released when following stops.
         try {
-            StartedTask started = transactionalPort.doInTransactionWithResults(ignored -> startTaskExecution(), null);
-            if (started == null) {
-                return;
-            }
-            task = started.task();
-            if (started.ended()) {
-                presenter.presentTaskExecuted(task);
-                advancePort.advanceActivity(task.getActivity().getUuid());
-                return;
-            }
-            if (started.mode() != ExecutionMode.FULL_CONTROL) {
-                // Instrumented: the CLI reports logs, results and the final status.
-                presenter.presentTaskExecuted(task);
-                return;
-            }
             if (startRun(task)) {
                 // This pipeline uploads its own task results before the executor reports a terminal status.
                 RunOutcome outcome = followRunUntilItEnds(task);
@@ -106,7 +104,7 @@ class ExecuteTask implements UseCase {
                 recordRunOutcome(task, outcome.status(), logs);
             }
         } finally {
-            executorPort.followEnded(command.taskUuid());
+            updateFollowLease(task, null);
         }
         presenter.presentTaskExecuted(task);
         advancePort.advanceActivity(task.getActivity().getUuid());
@@ -155,6 +153,9 @@ class ExecuteTask implements UseCase {
             task.setFinishedAt(now);
         } else {
             task.setStatus(ExecutionStatus.RUNNING);
+            if (mode == ExecutionMode.FULL_CONTROL) {
+                task.setFollowLeaseUntil(leaseEnd());
+            }
         }
         persistencePort.save(activity);
         task.getActivity().getUuid();
@@ -225,6 +226,7 @@ class ExecuteTask implements UseCase {
         int max = executorPort.maxStatusReads();
         String lastReadFailure = null;
         for (int attempt = 1; attempt <= max; attempt++) {
+            updateFollowLease(task, leaseEnd());
             ExecuteTaskExecutorOutboundPort.StatusRead read;
             try {
                 read = executorPort.readRunStatus(task);
@@ -320,6 +322,20 @@ class ExecuteTask implements UseCase {
         }
         task.setStatus(status);
         task.setFinishedAt(finishedAt);
+    }
+
+    private Timestamp leaseEnd() {
+        return new Timestamp(System.currentTimeMillis() + executorPort.followLease().toMillis());
+    }
+
+    /** A lease that cannot be written does not stop the run from being followed: it only expires sooner. */
+    private void updateFollowLease(Task task, Timestamp until) {
+        try {
+            transactionalPort.doInTransaction(() -> persistencePort.updateFollowLease(task.getUuid(), until));
+        } catch (RuntimeException leaseFailed) {
+            logger.warn("Could not {} the follow lease of task {}", until == null ? "release" : "renew",
+                    task.getUuid(), leaseFailed);
+        }
     }
 
     private static String excerpt(String text) {

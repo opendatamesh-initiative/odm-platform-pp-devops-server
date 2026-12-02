@@ -61,6 +61,13 @@ public class Task extends VersionedEntity {
     @Column(name = "finished_at")
     private Timestamp finishedAt;
 
+    /**
+     * Until when a DevOps instance is following this task's run and will record its outcome. Renewed at every
+     * status read and cleared when the follower stops; a past or empty value means nobody follows the run.
+     */
+    @Column(name = "follow_lease_until")
+    private Timestamp followLeaseUntil;
+
     @Column(name = "executor_name", length = 255)
     private String executorName;
 
@@ -155,6 +162,14 @@ public class Task extends VersionedEntity {
 
     public void setFinishedAt(Timestamp finishedAt) {
         this.finishedAt = finishedAt;
+    }
+
+    public Timestamp getFollowLeaseUntil() {
+        return followLeaseUntil;
+    }
+
+    public void setFollowLeaseUntil(Timestamp followLeaseUntil) {
+        this.followLeaseUntil = followLeaseUntil;
     }
 
     public String getExecutorName() {

@@ -94,6 +94,8 @@ spring:
         default_schema: odm_devops
 ```
 
+Set the schema in YAML or through `SPRING_PROPS` (as in the examples above), not through an environment variable: the underscore in `default_schema` does not survive the variable name, so the value would be ignored. DevOps does not start when the schema is not set.
+
 | Environment | Engine | Schema |
 | --- | --- | --- |
 | Local `dev` | H2 in-memory | `odm_devops` |

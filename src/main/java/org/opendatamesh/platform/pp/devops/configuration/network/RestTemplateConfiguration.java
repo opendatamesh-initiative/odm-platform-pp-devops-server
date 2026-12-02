@@ -18,7 +18,6 @@ import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import java.util.Arrays;
@@ -29,7 +28,6 @@ import java.util.concurrent.TimeUnit;
 https://springframework.guru/using-resttemplate-with-apaches-httpclient/
  */
 @Configuration
-@EnableScheduling
 public class RestTemplateConfiguration {
 
     static final int MAX_CONNECTIONS = 200;
@@ -90,7 +88,7 @@ public class RestTemplateConfiguration {
 
     /* Furthermore, we want to configure a connection monitor that runs every 60 seconds
      * and closes outdated connections as well as long waiting connections.
-     * It runs because this configuration enables scheduling.
+     * It runs because DevOpsApplication enables scheduling.
      */
     @Bean
     public Runnable idleConnectionMonitor(PoolingHttpClientConnectionManager pool) {

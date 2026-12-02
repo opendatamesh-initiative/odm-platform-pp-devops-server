@@ -29,9 +29,9 @@ import java.util.List;
  * Record Task Status does, and this class only reads until the activity is terminal.
  * When every running task is full control, a task that has already left running may advance the activity,
  * and the wait still advances an open activity that has no running task.
- * A running full-control task that this instance no longer follows (after a restart, or after its follower
- * stopped on an error) is closed by the cancel itself, with the reason in its logs; so is a running task whose
- * executor is no longer declared.
+ * A running full-control task that no DevOps instance follows any more (its follow lease has expired: after a
+ * restart, or after its follower stopped on an error) is closed by the cancel itself, with the reason in its logs;
+ * so is a running task whose executor is no longer declared.
  */
 class CancelActivity implements UseCase {
 
@@ -150,14 +150,15 @@ class CancelActivity implements UseCase {
     }
 
     /**
-     * Asks the executor to stop the run. When this instance is no longer following the run (after a restart,
+     * Asks the executor to stop the run. When no instance holds the task's follow lease any more (after a restart,
      * or after its follower stopped on an error), nobody else will record how it ended, so the cancel closes it.
      */
     private void stopFullControlTask(String taskUuid, CancelClose close) {
-        // Execute Task registers the follow before the task becomes RUNNING, so an unfollowed RUNNING task has
-        // nobody left to store its provider run id: waiting for it would only delay the close.
-        boolean followed = executorPort.isRunFollowed(taskUuid);
-        TaskSnapshot task = followed ? waitForProviderRunId(taskUuid) : readTask(taskUuid);
+        // Execute Task takes the follow lease in the same transaction that makes the task RUNNING, so a RUNNING task
+        // without a valid lease has nobody left to store its provider run id: waiting for it would only delay the close.
+        TaskSnapshot snapshot = readTask(taskUuid);
+        boolean followed = snapshot.isFollowed();
+        TaskSnapshot task = followed ? waitForProviderRunId(taskUuid) : snapshot;
         if (task.status() != ExecutionStatus.RUNNING) {
             if (close == CancelClose.CANCEL_MAY_ADVANCE && !isTerminal(loadActivity(command.activityUuid()).getStatus())) {
                 advancePort.advanceActivity(command.activityUuid());
@@ -291,7 +292,7 @@ class CancelActivity implements UseCase {
         Activity activity = loadActivity(command.activityUuid());
         Task task = findTask(activity, taskUuid);
         return new TaskSnapshot(task.getUuid(), task.getExecutorName(), task.getExecutorParameters(),
-                task.getProviderRunId(), task.getStatus());
+                task.getProviderRunId(), task.getStatus(), task.getFollowLeaseUntil());
     }
 
     private Task findTask(Activity activity, String taskUuid) {
@@ -350,7 +351,13 @@ class CancelActivity implements UseCase {
     }
 
     private record TaskSnapshot(String taskUuid, String executorName, JsonNode executorParameters,
-                                String providerRunId, ExecutionStatus status) {
+                                String providerRunId, ExecutionStatus status, Timestamp followLeaseUntil) {
+
+        /** A DevOps instance (this one or another) holds a valid lease: it will record how the run ends. */
+        private boolean isFollowed() {
+            return followLeaseUntil != null && followLeaseUntil.getTime() > System.currentTimeMillis();
+        }
+
         private Task asTask(String activityUuid) {
             Activity activity = new Activity();
             activity.setUuid(activityUuid);

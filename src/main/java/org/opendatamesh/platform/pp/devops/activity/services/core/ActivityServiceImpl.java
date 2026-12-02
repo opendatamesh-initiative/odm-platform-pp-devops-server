@@ -24,6 +24,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,6 +45,11 @@ public class ActivityServiceImpl
 
     @Autowired
     private TransactionHandler transactionHandler;
+
+    @Override
+    public void updateTaskFollowLease(String taskUuid, Timestamp until) {
+        activitiesRepository.updateTaskFollowLease(taskUuid, until);
+    }
 
     @Override
     protected PagingAndSortingAndSpecificationExecutorRepository<Activity, String> getRepository() {

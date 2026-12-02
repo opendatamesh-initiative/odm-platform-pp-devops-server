@@ -21,6 +21,7 @@ import java.util.Map;
 public interface TaskMapper {
 
     @Mapping(target = "activity", ignore = true)
+    @Mapping(target = "followLeaseUntil", ignore = true)
     @Mapping(target = "createdAt", ignore = true)
     @Mapping(target = "updatedAt", ignore = true)
     @Mapping(target = "executorParameters", source = "executorParameters", qualifiedByName = "executorParametersToJsonNode")

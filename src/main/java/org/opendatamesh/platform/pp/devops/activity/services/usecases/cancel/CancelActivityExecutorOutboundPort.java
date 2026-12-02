@@ -10,9 +10,6 @@ interface CancelActivityExecutorOutboundPort {
     /** The execution mode of a declared executor, or {@code null} when the executor is no longer declared. */
     ExecutionMode findExecutionMode(String executorName);
 
-    /** Whether this DevOps instance is following the run of the task and will record its outcome. */
-    boolean isRunFollowed(String taskUuid);
-
     CancelRunResult cancelRun(Task task);
 
     /**

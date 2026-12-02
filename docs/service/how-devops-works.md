@@ -421,7 +421,7 @@ When DevOps fails a task for one of these reasons, it writes the reason in the t
 - **A silent instrumented pipeline.** If an instrumented pipeline never asks to run its task, or never reports a final status, the activity stays open. A cancel waits for that pipeline too.
 - **Credential lifetime.** Credentials expire after their lifetime (one hour by default), counted from the execution request. A task that starts later runs without them.
 - **Run ids are not unique.** Different pipeline tools can issue the same run id. DevOps only matches running tasks and refuses an id shared by several of them. A clash in the short time before a full-control task has its run id stored is accepted; sending the task name narrows the match.
-- **One instance.** Credentials and in-progress runs are held in the memory of one DevOps instance. Run a single instance.
+- **One instance.** Credentials and the following of full-control runs are held in the memory of one DevOps instance. Run a single instance. Whether a run is still being followed is recorded in the database, so a cancel never closes a run that an instance is still following, and closes one that nobody follows any more.
 
 ---
 

@@ -4,6 +4,8 @@ import org.opendatamesh.platform.pp.devops.activity.entities.Activity;
 import org.opendatamesh.platform.pp.devops.activity.services.core.ActivityService;
 import org.opendatamesh.platform.pp.devops.utils.services.EntityInitAndDetachService;
 
+import java.sql.Timestamp;
+
 class ExecuteTaskPersistenceOutboundPortImpl implements ExecuteTaskPersistenceOutboundPort {
 
     private final ActivityService activityService;
@@ -25,5 +27,10 @@ class ExecuteTaskPersistenceOutboundPortImpl implements ExecuteTaskPersistenceOu
     @Override
     public Activity save(Activity activity) {
         return activityService.overwrite(activity.getUuid(), activity);
+    }
+
+    @Override
+    public void updateFollowLease(String taskUuid, Timestamp until) {
+        activityService.updateTaskFollowLease(taskUuid, until);
     }
 }

@@ -32,10 +32,14 @@ public class FlywayConfiguration {
 
     @Bean
     public Flyway flyway() {
-        // The schema Hibernate uses, read from the same place Hibernate reads it, so both always agree.
+        // The schema Hibernate uses, read from the map Hibernate reads it from, so Flyway migrates the schema
+        // Hibernate queries. A plain @Value on the property name can resolve an override that Hibernate never
+        // sees (an environment variable binds into this map under another key), splitting the two.
         String defaultSchema = jpaProperties.getProperties().get("hibernate.default_schema");
         if (defaultSchema == null || defaultSchema.isBlank()) {
-            throw new IllegalStateException("spring.jpa.properties.hibernate.default_schema is required.");
+            // No schema, no start: the same outcome the missing @Value placeholder used to give, with a clear message.
+            throw new IllegalStateException("spring.jpa.properties.hibernate.default_schema is required: "
+                    + "DevOps does not start without a database schema.");
         }
         logger.info("Initializing Flyway with schema: {}", defaultSchema);
         if (!defaultSchema.toLowerCase().equals(defaultSchema)) {

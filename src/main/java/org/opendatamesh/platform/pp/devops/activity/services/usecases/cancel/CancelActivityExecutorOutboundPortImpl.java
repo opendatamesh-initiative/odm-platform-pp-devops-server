@@ -10,7 +10,6 @@ import org.opendatamesh.platform.pp.devops.exceptions.client.ClientException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorServicesProperties;
-import org.opendatamesh.platform.pp.devops.executor.RunFollowRegistry;
 import org.opendatamesh.platform.pp.devops.rest.v2.resources.activity.TaskMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,16 +25,13 @@ class CancelActivityExecutorOutboundPortImpl implements CancelActivityExecutorOu
     private final ExecutorClientFactory executorClientFactory;
     private final ExecutorServicesProperties executorServicesProperties;
     private final TaskMapper taskMapper;
-    private final RunFollowRegistry runFollowRegistry;
 
     CancelActivityExecutorOutboundPortImpl(ExecutorClientFactory executorClientFactory,
                                            ExecutorServicesProperties executorServicesProperties,
-                                           TaskMapper taskMapper,
-                                           RunFollowRegistry runFollowRegistry) {
+                                           TaskMapper taskMapper) {
         this.executorClientFactory = executorClientFactory;
         this.executorServicesProperties = executorServicesProperties;
         this.taskMapper = taskMapper;
-        this.runFollowRegistry = runFollowRegistry;
     }
 
     @Override
@@ -45,10 +41,6 @@ class CancelActivityExecutorOutboundPortImpl implements CancelActivityExecutorOu
                 .orElse(null);
     }
 
-    @Override
-    public boolean isRunFollowed(String taskUuid) {
-        return runFollowRegistry.isFollowed(taskUuid);
-    }
 
     @Override
     public CancelRunResult cancelRun(Task task) {

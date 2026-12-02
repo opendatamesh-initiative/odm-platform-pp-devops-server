@@ -15,7 +15,6 @@ import org.opendatamesh.platform.pp.devops.client.executor.resources.ExecutorTas
 import org.opendatamesh.platform.pp.devops.client.executor.resources.ExecutorTaskStatusRes;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorServicesProperties;
-import org.opendatamesh.platform.pp.devops.executor.RunFollowRegistry;
 import org.opendatamesh.platform.pp.devops.rest.v2.resources.activity.TaskMapperImpl;
 
 import java.util.ArrayList;
@@ -148,8 +147,7 @@ class CancelActivityExecutorOutboundPortImplTest {
 
     private static CancelActivityExecutorOutboundPortImpl port(FakeExecutorClient client) {
         ExecutorClientFactory factory = (executorName, activityUuid) -> client;
-        return new CancelActivityExecutorOutboundPortImpl(factory, new ExecutorServicesProperties(), new TaskMapperImpl(),
-                new RunFollowRegistry());
+        return new CancelActivityExecutorOutboundPortImpl(factory, new ExecutorServicesProperties(), new TaskMapperImpl());
     }
 
     private static Task runningTask() throws Exception {

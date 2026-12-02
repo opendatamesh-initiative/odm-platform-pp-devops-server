@@ -20,7 +20,6 @@ import org.opendatamesh.platform.pp.devops.exceptions.client.ClientUnreadableRes
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorServicesProperties;
-import org.opendatamesh.platform.pp.devops.executor.RunFollowRegistry;
 import org.opendatamesh.platform.pp.devops.utils.entities.StoredTextLimits;
 import org.opendatamesh.platform.pp.devops.rest.v2.resources.activity.TaskMapper;
 import org.slf4j.Logger;
@@ -28,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -39,19 +39,18 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
     /** Bounds an executor error body copied into the task logs. */
     private static final int MAX_FAILURE_CHARS = 4000;
 
+    private static final Duration FOLLOW_LEASE_MARGIN = Duration.ofMinutes(4);
+
     private final ExecutorServicesProperties executorServicesProperties;
     private final ExecutorClientFactory executorClientFactory;
     private final TaskMapper taskMapper;
-    private final RunFollowRegistry runFollowRegistry;
 
     ExecuteTaskExecutorOutboundPortImpl(ExecutorServicesProperties executorServicesProperties,
                                         ExecutorClientFactory executorClientFactory,
-                                        TaskMapper taskMapper,
-                                        RunFollowRegistry runFollowRegistry) {
+                                        TaskMapper taskMapper) {
         this.executorServicesProperties = executorServicesProperties;
         this.executorClientFactory = executorClientFactory;
         this.taskMapper = taskMapper;
-        this.runFollowRegistry = runFollowRegistry;
     }
 
     @Override
@@ -62,13 +61,9 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
     }
 
     @Override
-    public void followStarted(String taskUuid) {
-        runFollowRegistry.followStarted(taskUuid);
-    }
-
-    @Override
-    public void followEnded(String taskUuid) {
-        runFollowRegistry.followEnded(taskUuid);
+    public Duration followLease() {
+        // Two polling intervals plus the time two slow executor calls can take (60 s connect, 60 s answer each).
+        return executorServicesProperties.getPollingInterval().multipliedBy(2).plus(FOLLOW_LEASE_MARGIN);
     }
 
     @Override

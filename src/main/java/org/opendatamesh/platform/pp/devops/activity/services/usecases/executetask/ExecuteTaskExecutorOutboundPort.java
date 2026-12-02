@@ -5,6 +5,7 @@ import org.opendatamesh.platform.pp.devops.activity.entities.TaskLog;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
@@ -12,11 +13,11 @@ interface ExecuteTaskExecutorOutboundPort {
     /** The execution mode of a declared executor, or {@code null} when the executor is no longer declared. */
     ExecutionMode findExecutionMode(String executorName);
 
-    /** Records that this instance follows the run of the task until its outcome is stored. */
-    void followStarted(String taskUuid);
-
-    /** Records that this instance no longer follows the run of the task. */
-    void followEnded(String taskUuid);
+    /**
+     * How long a follow lease lasts: long enough to cover one wait between status reads and one slow executor
+     * call, so a lease taken before a read is still valid when the next read renews it.
+     */
+    Duration followLease();
 
     String startRun(Task task, Map<String, String> resolvedPipelineParameters);
 

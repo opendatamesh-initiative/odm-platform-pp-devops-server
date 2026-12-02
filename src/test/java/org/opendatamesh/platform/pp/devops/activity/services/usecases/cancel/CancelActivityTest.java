@@ -12,6 +12,7 @@ import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundPort;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -73,7 +74,7 @@ class CancelActivityTest {
      *
      * Scenario: A running full-control task that DevOps no longer follows is closed by the cancel
      *   Given a full-control task is RUNNING with a provider run id
-     *   And no DevOps follower records its outcome (for example after a restart)
+     *   And its follow lease has expired: no DevOps instance records its outcome (for example after a restart)
      *   When the user cancels the activity and the executor accepts the stop
      *   Then the cancel marks the task CANCELED with the reason in its logs
      *   And advances the activity, which ends CANCELED
@@ -82,7 +83,7 @@ class CancelActivityTest {
     void whenRunningTaskIsNoLongerFollowedThenCancelClosesItAndAdvances() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        executor.followed = false;
+        persistence.followed = false;
         executor.endsRun = false;
         List<Activity> presented = new ArrayList<>();
 
@@ -116,7 +117,7 @@ class CancelActivityTest {
     void whenUnfollowedRunCannotBeStoppedThenCancelClosesItAsFailed() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        executor.followed = false;
+        persistence.followed = false;
         executor.endsRun = false;
         executor.cancelResult = CancelRunResult.UNREACHABLE;
         List<Activity> presented = new ArrayList<>();
@@ -176,7 +177,7 @@ class CancelActivityTest {
     void whenUnfollowedRunAlreadyEndedThenCancelRecordsItsRealOutcome() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        executor.followed = false;
+        persistence.followed = false;
         executor.endsRun = false;
         executor.cancelResult = CancelRunResult.ALREADY_FINISHED;
         executor.runStatus = Optional.of(ExecutorRunStatus.SUCCEEDED);
@@ -199,7 +200,7 @@ class CancelActivityTest {
     void whenUnfollowedRunAlreadyEndedAndStatusUnreadableThenCancelMarksItFailed() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
-        executor.followed = false;
+        persistence.followed = false;
         executor.endsRun = false;
         executor.cancelResult = CancelRunResult.ALREADY_FINISHED;
 
@@ -231,6 +232,7 @@ class CancelActivityTest {
         private ExecutionStatus activityStatus = ExecutionStatus.RUNNING;
         private ExecutionStatus taskStatus = ExecutionStatus.RUNNING;
         private List<TaskLog> savedLogs = List.of();
+        private boolean followed = true;
 
         FakePersistence(JsonNode executorParameters) {
             this.executorParameters = executorParameters;
@@ -271,6 +273,8 @@ class CancelActivityTest {
             task.setExecutorName("gitlab");
             task.setExecutorParameters(executorParameters.deepCopy());
             task.setProviderRunId("42");
+            // A follower renews the lease ahead of now; an expired lease means nobody follows the run.
+            task.setFollowLeaseUntil(new Timestamp(System.currentTimeMillis() + (followed ? 600_000 : -1_000)));
             activity.setTasks(new ArrayList<>(List.of(task)));
             return activity;
         }
@@ -283,7 +287,6 @@ class CancelActivityTest {
 
         private final FakePersistence persistence;
         private final List<Task> canceled = new ArrayList<>();
-        private boolean followed = true;
         private boolean endsRun = true;
         private CancelRunResult cancelResult = CancelRunResult.POSTED;
         private Optional<ExecutorRunStatus> runStatus = Optional.empty();
@@ -295,11 +298,6 @@ class CancelActivityTest {
         @Override
         public ExecutionMode findExecutionMode(String executorName) {
             return ExecutionMode.FULL_CONTROL;
-        }
-
-        @Override
-        public boolean isRunFollowed(String taskUuid) {
-            return followed;
         }
 
         @Override
