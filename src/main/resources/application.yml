@@ -13,9 +13,9 @@ odm:
       active: false
       address: http://localhost:8001
     policy-service:
-      # With active=true and no version, an external Policy service publishes decisions on Notification.
-      # Set version: 1 (and address) only to have DevOps call a Policy service V1 itself.
       active: false
+      version: 1
+      address: http://localhost:8005
   utility-plane:
     executors:
       polling-interval: 30s

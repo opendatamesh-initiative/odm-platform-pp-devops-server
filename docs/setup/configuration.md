@@ -42,7 +42,7 @@ odm:
           execution-mode: instrumented
 ```
 
-When Policy is **active**, set `odm.product-plane.policy-service.active: true`. DevOps still does not call Policy; an external service approves or rejects on the Notification bus. Keep Notification active for the event loop. With Notification inactive, an executed activity stays `PENDING`.
+When Policy is **active**, set `odm.product-plane.policy-service.active: true` and the Policy service address: by default DevOps calls a Policy service V1 and publishes its decision on the Notification bus (see [Policy service](#policy-service)). Keep Notification active for the event loop. With Notification inactive, an executed activity stays `PENDING`.
 
 ### Equivalent `SPRING_PROPS` (containers)
 
@@ -136,14 +136,14 @@ odm:
       active: false
 ```
 
-With the flag on, an external service publishes the approval or rejection on Notification, and DevOps does not call a Policy URL.
+With the flag on, DevOps calls a Policy service V1 by default: it sends it each request and publishes its decision on Notification. Set its address for your environment. If the Policy service cannot be reached, the request is refused.
 
-A Policy service at version 1 cannot publish decisions itself. To use one, also set its version to `1` and its address: DevOps then sends it each request and publishes its decision. Leave the version unset for any other Policy service.
+To have an external service publish decisions on Notification instead, set the version to a value other than `1`: DevOps then does not call a Policy URL.
 
 | Property | Purpose | Default |
 | --- | --- | --- |
-| `odm.product-plane.policy-service.version` | Set to `1` only for a Policy service V1, which DevOps then calls | not set |
-| `odm.product-plane.policy-service.address` | Base URL of the Policy service V1 | not set |
+| `odm.product-plane.policy-service.version` | `1` makes DevOps call a Policy service V1 | `1` |
+| `odm.product-plane.policy-service.address` | Base URL of the Policy service V1 | `http://localhost:8005` |
 
 ## Observer identity
 
