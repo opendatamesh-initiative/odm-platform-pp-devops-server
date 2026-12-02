@@ -268,6 +268,9 @@ class CancelActivity implements UseCase {
                 presenter.presentCancelCompleted(activity);
                 return;
             }
+            if (closeRunsNobodyPollsAnyMore(activity, close)) {
+                activity = loadActivity(command.activityUuid());
+            }
             if (close == CancelClose.CANCEL_MAY_ADVANCE && !anyTaskRunning(activity) && isOpen(activity.getStatus())) {
                 advancePort.advanceActivity(command.activityUuid());
                 activity = loadActivity(command.activityUuid());
@@ -284,6 +287,28 @@ class CancelActivity implements UseCase {
     }
 
     /** A committed, detached copy: read-committed, so these reads never abort Execute Task's serializable writes. */
+    /**
+     * A run whose polling expires while the cancel waits (DevOps restarted, or its poller stopped on an error)
+     * will never be recorded by anyone: stop it and close its task as for a run that was not polled from the start.
+     * Without this, a cancel sent shortly after a restart would wait for a poller that no longer exists.
+     */
+    private boolean closeRunsNobodyPollsAnyMore(Activity activity, CancelClose close) {
+        boolean closed = false;
+        for (Task task : activity.getTasks() == null ? List.<Task>of() : activity.getTasks()) {
+            if (task.getStatus() != ExecutionStatus.RUNNING || isPolledNow(task)
+                    || executorPort.findExecutionMode(task.getExecutorName()) != ExecutionMode.FULL_CONTROL) {
+                continue;
+            }
+            stopFullControlTask(task.getUuid(), close);
+            closed = true;
+        }
+        return closed;
+    }
+
+    private static boolean isPolledNow(Task task) {
+        return task.getRunPollingExpiresAt() != null && task.getRunPollingExpiresAt().getTime() > System.currentTimeMillis();
+    }
+
     private Activity loadActivity(String activityUuid) {
         return transactionalPort.doInReadCommittedTransaction(persistencePort::findDetached, activityUuid);
     }

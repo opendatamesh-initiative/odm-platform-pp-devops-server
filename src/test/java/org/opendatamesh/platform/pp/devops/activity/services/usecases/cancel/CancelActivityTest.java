@@ -80,7 +80,7 @@ class CancelActivityTest {
      *   And advances the activity, which ends CANCELED
      */
     @Test
-    void whenRunningTaskIsNoLongerFollowedThenCancelClosesItAndAdvances() throws Exception {
+    void whenRunningTaskIsNoLongerPolledThenCancelClosesItAndAdvances() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
         persistence.polled = false;
@@ -146,7 +146,7 @@ class CancelActivityTest {
      *   Then the cancel answers an error and leaves the task RUNNING for its poller to record
      */
     @Test
-    void whenFollowedRunCannotBeStoppedThenCancelFails() throws Exception {
+    void whenPolledRunCannotBeStoppedThenCancelFails() throws Exception {
         FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
         FakeExecutor executor = new FakeExecutor(persistence);
         executor.endsRun = false;
@@ -221,6 +221,41 @@ class CancelActivityTest {
                 new NoWaitPolling(),
                 new DirectTransactions()
         );
+    }
+
+    /**
+     * Feature: Cancel an activity
+     *
+     * Scenario: The polling of a running task expires while the cancel waits (DevOps restarted)
+     *   Given a full-control task is RUNNING and its run polling has not expired yet
+     *   And the executor accepts the stop, but nobody polls the run any more
+     *   When the user cancels the activity
+     *   And the run polling expires while the cancel waits
+     *   Then the cancel closes the task as CANCELED itself, instead of waiting for a poller that is gone
+     *   And the activity ends CANCELED
+     */
+    @Test
+    void whenRunPollingExpiresDuringTheWaitThenCancelClosesTheTask() throws Exception {
+        FakePersistence persistence = new FakePersistence(OBJECT_MAPPER.readTree("{}"));
+        FakeExecutor executor = new FakeExecutor(persistence);
+        executor.endsRun = false;
+        NoWaitPolling polling = new NoWaitPolling();
+        polling.onWait = () -> persistence.polled = false;
+        List<Activity> presented = new ArrayList<>();
+
+        new CancelActivity(
+                new CancelActivityCommand(ACTIVITY_UUID),
+                presented::add,
+                persistence,
+                activityUuid -> persistence.activityStatus = ExecutionStatus.CANCELED,
+                executor,
+                polling,
+                new DirectTransactions()
+        ).execute();
+
+        assertThat(persistence.taskStatus).isEqualTo(ExecutionStatus.CANCELED);
+        assertThat(presented).singleElement()
+                .satisfies(activity -> assertThat(activity.getStatus()).isEqualTo(ExecutionStatus.CANCELED));
     }
 
     /**
@@ -317,6 +352,8 @@ class CancelActivityTest {
 
     private static final class NoWaitPolling implements CancelActivityPollingOutboundPort {
 
+        private Runnable onWait = () -> { };
+
         @Override
         public int maxStatusReads() {
             return 3;
@@ -324,6 +361,7 @@ class CancelActivityTest {
 
         @Override
         public void waitOnePollInterval() {
+            onWait.run();
         }
 
         @Override
