@@ -61,6 +61,14 @@ public class Task extends VersionedEntity {
     @Column(name = "finished_at")
     private Timestamp finishedAt;
 
+    /**
+     * When DevOps's polling of this full-control task's run expires. While it is in the future, a DevOps instance
+     * is polling the run's status and will record its outcome. The poller pushes it forward before every status
+     * read and clears it when it stops polling; a past or empty value means nobody is polling the run.
+     */
+    @Column(name = "run_polling_expires_at")
+    private Timestamp runPollingExpiresAt;
+
     @Column(name = "executor_name", length = 255)
     private String executorName;
 
@@ -155,6 +163,14 @@ public class Task extends VersionedEntity {
 
     public void setFinishedAt(Timestamp finishedAt) {
         this.finishedAt = finishedAt;
+    }
+
+    public Timestamp getRunPollingExpiresAt() {
+        return runPollingExpiresAt;
+    }
+
+    public void setRunPollingExpiresAt(Timestamp runPollingExpiresAt) {
+        this.runPollingExpiresAt = runPollingExpiresAt;
     }
 
     public String getExecutorName() {

@@ -10,7 +10,7 @@ Related: [Configuration](configuration.md) · [Development](development.md) · [
 |------------|-----------|-------|
 | **PostgreSQL** | Yes | Production database. Set URL, credentials, and schema — see [Configuration](configuration.md#database) |
 | **Notification service** | Yes for event-driven execution | Approval loop. Set `active` + `address`, and set `server.baseUrl` so Notification can call the observer back |
-| **Policy service** | Optional | When inactive, DevOps auto-approves `*_REQUESTED`. DevOps does not call a Policy URL |
+| **Policy service** | Optional | When inactive, DevOps auto-approves `*_REQUESTED`. When active, DevOps calls a Policy service V1 by default |
 | **Executors** | Yes for any task you run | Declare each executor as `full-control` (address required) or `instrumented` (address optional) |
 
 The container image ships the application only. You provide the database, Notification, and executor URLs via configuration.
@@ -78,8 +78,8 @@ Optional: `JAVA_OPTS` for JVM flags; `PROFILES_ACTIVE` to override the default `
 ## Deploy checklist
 
 1. Provision **PostgreSQL** and choose a lowercase schema (default `odm_devops`). Flyway applies migrations on startup.
-2. Decide **Policy** on or off. If on, the external Policy service publishes decisions on Notification; set `odm.product-plane.policy-service.active=true`.
-3. Deploy **Notification**, point DevOps at it, and set **`server.baseUrl`** so Notification can reach `POST /api/v2/up/observer/notifications`.
+2. Decide **Policy** on or off. If on, set `odm.product-plane.policy-service.active=true` and the Policy service address (DevOps calls a Policy service V1 by default).
+3. Deploy **Notification**, point DevOps at it, and set **`server.baseUrl`** to the address where Notification can reach DevOps to deliver events.
 4. Declare **executors** (`full-control` with an address, `instrumented` with or without one).
 5. Pull or build the **image**, inject config (`DB_*` and/or `SPRING_PROPS`), and expose port **8080** (or your `server.port`).
 6. Confirm the app is up: Swagger UI at `/swagger-ui.html`, OpenAPI at `/v3/api-docs`.

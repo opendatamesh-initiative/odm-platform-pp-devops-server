@@ -5,11 +5,19 @@ import org.opendatamesh.platform.pp.devops.activity.entities.TaskLog;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
 interface ExecuteTaskExecutorOutboundPort {
+    /** The execution mode of a declared executor, or {@code null} when the executor is no longer declared. */
     ExecutionMode findExecutionMode(String executorName);
+
+    /**
+     * How far ahead the run polling expiry is set: long enough to cover one wait between status reads and slow
+     * executor calls, so an expiry set before a read has not passed when the next read pushes it forward.
+     */
+    Duration runPollingValidity();
 
     String startRun(Task task, Map<String, String> resolvedPipelineParameters);
 

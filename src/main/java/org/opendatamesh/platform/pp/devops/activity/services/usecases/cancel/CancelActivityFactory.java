@@ -10,7 +10,6 @@ import org.opendatamesh.platform.pp.devops.utils.usecases.TransactionalOutboundP
 import org.opendatamesh.platform.pp.devops.utils.usecases.UseCase;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.PlatformTransactionManager;
 
 @Component
 public class CancelActivityFactory {
@@ -26,8 +25,6 @@ public class CancelActivityFactory {
     @Autowired
     private ExecutorServicesProperties executorServicesProperties;
     @Autowired
-    private PlatformTransactionManager transactionManager;
-    @Autowired
     private EntityInitAndDetachService entityInitAndDetachService;
     @Autowired
     private TaskMapper taskMapper;
@@ -36,7 +33,7 @@ public class CancelActivityFactory {
         return new CancelActivity(
                 command,
                 presenter,
-                new CancelActivityPersistenceOutboundPortImpl(activityService, transactionManager, entityInitAndDetachService),
+                new CancelActivityPersistenceOutboundPortImpl(activityService, entityInitAndDetachService),
                 new CancelActivityAdvanceActivityOutboundPortImpl(advanceActivityFactory),
                 new CancelActivityExecutorOutboundPortImpl(executorClientFactory, executorServicesProperties, taskMapper),
                 new CancelActivityPollingOutboundPortImpl(executorServicesProperties),

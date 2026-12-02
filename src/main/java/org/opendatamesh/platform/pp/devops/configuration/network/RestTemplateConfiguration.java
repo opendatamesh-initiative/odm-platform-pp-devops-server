@@ -12,13 +12,10 @@ import org.apache.hc.core5.http.message.BasicHeaderValueParser;
 import org.apache.hc.core5.http.message.ParserCursor;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 
 import java.util.Arrays;
 import java.util.Optional;
@@ -30,6 +27,9 @@ https://springframework.guru/using-resttemplate-with-apaches-httpclient/
 @Configuration
 public class RestTemplateConfiguration {
 
+    static final int MAX_CONNECTIONS = 200;
+    static final int MAX_CONNECTIONS_PER_ROUTE = 50;
+
     @Bean
     public PoolingHttpClientConnectionManager poolingConnectionManager() {
         // Configure connection-level timeouts
@@ -40,10 +40,10 @@ public class RestTemplateConfiguration {
                 .build();
 
         PoolingHttpClientConnectionManager poolingConnectionManager = new PoolingHttpClientConnectionManager();
-        // set a total amount of connections across all HTTP routes
-        poolingConnectionManager.setMaxTotal(5);
-        // set a maximum amount of connections for each HTTP route in pool
-        poolingConnectionManager.setDefaultMaxPerRoute(2);
+        // One pool serves Notification, every executor and Policy. Each running full-control task can have a
+        // call open to its executor (status, logs), so the pool must not be what limits concurrent tasks.
+        poolingConnectionManager.setMaxTotal(MAX_CONNECTIONS);
+        poolingConnectionManager.setDefaultMaxPerRoute(MAX_CONNECTIONS_PER_ROUTE);
         // set default connection configuration
         poolingConnectionManager.setDefaultConnectionConfig(connectionConfig);
         return poolingConnectionManager;
@@ -81,27 +81,6 @@ public class RestTemplateConfiguration {
                         })
                         .orElse(TimeValue.ofSeconds(20)))
                 .orElse(TimeValue.ofSeconds(20));
-    }
-
-    /* Furthermore, we want to configure a connection monitor that runs every 20 seconds
-     * and closes outdated connections as well as long waiting connections.
-     */
-    @Bean
-    public Runnable idleConnectionMonitor(PoolingHttpClientConnectionManager pool) {
-        return new Runnable() {
-            final Logger logger = LoggerFactory.getLogger(getClass());
-
-            @Override
-            @Scheduled(fixedDelay = 60000)
-            public void run() {
-                // only if connection pool is initialised
-                if (pool != null) {
-                    logger.debug("Cleaning expired and idle connections");
-                    pool.closeExpired();
-                    pool.closeIdle(TimeValue.ofSeconds(20));
-                }
-            }
-        };
     }
 
     @Bean

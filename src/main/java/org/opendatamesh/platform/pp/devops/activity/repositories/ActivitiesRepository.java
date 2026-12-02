@@ -9,12 +9,21 @@ import org.opendatamesh.platform.pp.devops.utils.repositories.PagingAndSortingAn
 import org.opendatamesh.platform.pp.devops.utils.repositories.SpecsUtils;
 import jakarta.persistence.criteria.Join;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
+import java.sql.Timestamp;
 import java.util.Collection;
 
 public interface ActivitiesRepository extends PagingAndSortingAndSpecificationExecutorRepository<Activity, String> {
+
+    /** Sets when the polling of one task's run expires, without loading its activity. */
+    @Modifying
+    @Query("update Task t set t.runPollingExpiresAt = :until where t.uuid = :taskUuid")
+    int updateTaskRunPollingExpiry(@Param("taskUuid") String taskUuid, @Param("until") Timestamp until);
 
     class Specs extends SpecsUtils {
 

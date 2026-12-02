@@ -13,19 +13,21 @@ import org.opendatamesh.platform.pp.devops.client.executor.resources.ExecutorTas
 import org.opendatamesh.platform.pp.devops.exceptions.InternalException;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientAnswerBrokenException;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientException;
+import org.opendatamesh.platform.pp.devops.exceptions.client.ClientFailures;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientRequestFailedException;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientTransportException;
 import org.opendatamesh.platform.pp.devops.exceptions.client.ClientUnreadableResponseException;
-import org.opendatamesh.platform.pp.devops.exceptions.NotFoundException;
 import org.opendatamesh.platform.pp.devops.executor.ExecutionMode;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorRunStatus;
 import org.opendatamesh.platform.pp.devops.executor.ExecutorServicesProperties;
+import org.opendatamesh.platform.pp.devops.utils.entities.StoredTextLimits;
 import org.opendatamesh.platform.pp.devops.rest.v2.resources.activity.TaskMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +38,8 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
 
     /** Bounds an executor error body copied into the task logs. */
     private static final int MAX_FAILURE_CHARS = 4000;
+
+    private static final Duration RUN_POLLING_MARGIN = Duration.ofMinutes(4);
 
     private final ExecutorServicesProperties executorServicesProperties;
     private final ExecutorClientFactory executorClientFactory;
@@ -53,7 +57,13 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
     public ExecutionMode findExecutionMode(String executorName) {
         return executorServicesProperties.findExecutor(executorName)
                 .map(executor -> executor.executionMode())
-                .orElseThrow(() -> new NotFoundException("Executor " + executorName + " is not declared"));
+                .orElse(null);
+    }
+
+    @Override
+    public Duration runPollingValidity() {
+        // Two polling intervals plus the time two slow executor calls can take (60 s connect, 60 s answer each).
+        return executorServicesProperties.getPollingInterval().multipliedBy(2).plus(RUN_POLLING_MARGIN);
     }
 
     @Override
@@ -67,7 +77,7 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
         if (result == null || !StringUtils.hasText(result.getProviderRunId())) {
             throw new InternalException("Executor " + task.getExecutorName() + " returned no provider run id");
         }
-        return result.getProviderRunId();
+        return result.getProviderRunId().trim();
     }
 
     @Override
@@ -108,7 +118,8 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
             return Optional.empty();
         }
         TaskLog log = new TaskLog();
-        log.setContent(logs.getContent());
+        // A pipeline log can be far longer than a stored log: keep its end, so the outcome is always recorded.
+        log.setContent(StoredTextLimits.fitLogContent(logs.getContent()));
         if (logs.getGeneratedAt() == null) {
             log.setGeneratedAt(new Timestamp(System.currentTimeMillis()));
         } else {
@@ -121,10 +132,14 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
     public String describeFailure(Task task, ExecutorCall call, RuntimeException failure) {
         String action = call.action();
         String executor = "Executor " + task.getExecutorName();
+        if (ClientFailures.waitedForAFreeConnection(failure)) {
+            return "DevOps had no free connection to executor " + task.getExecutorName() + " to " + action
+                    + " in time: the request was not sent, the executor was not contacted.";
+        }
         if (failure instanceof ClientTransportException transportFailure) {
             String message = excerpt(transportFailure.getResponseBody());
             String detail = message.isEmpty() ? "" : " (" + message + ")";
-            if (transportFailure instanceof ClientAnswerBrokenException || requestWasSent(transportFailure)) {
+            if (transportFailure instanceof ClientAnswerBrokenException || ClientFailures.requestWasSent(transportFailure)) {
                 String sentence = transportFailure instanceof ClientAnswerBrokenException
                         ? "The answer of executor " + task.getExecutorName() + " broke off when asked to " + action + detail + "."
                         : executor + " did not answer when asked to " + action + detail + ".";
@@ -150,37 +165,6 @@ class ExecuteTaskExecutorOutboundPortImpl implements ExecuteTaskExecutorOutbound
         }
         String message = excerpt(failure.getMessage());
         return executor + " failed to " + action + ": " + (message.isEmpty() ? failure.getClass().getSimpleName() : message);
-    }
-
-    /**
-     * The connection was made and the request sent, but no answer came back: a read timeout, the connection closed
-     * before an answer (Apache HttpClient's NoHttpResponseException), or lost (reset, broken pipe). Connect
-     * timeouts, refusals, unknown hosts and unreachable networks are not.
-     */
-    private static boolean requestWasSent(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.net.http.HttpConnectTimeoutException
-                    || cause instanceof org.apache.hc.client5.http.ConnectTimeoutException
-                    || cause instanceof java.net.ConnectException
-                    || cause instanceof java.net.NoRouteToHostException
-                    || cause instanceof java.net.PortUnreachableException
-                    || cause instanceof java.net.UnknownHostException) {
-                return false;
-            }
-            if (cause instanceof java.net.http.HttpTimeoutException
-                    || cause instanceof org.apache.hc.core5.http.NoHttpResponseException) {
-                return true;
-            }
-            if (cause instanceof java.net.SocketTimeoutException) {
-                String message = cause.getMessage() == null ? "" : cause.getMessage().toLowerCase(Locale.ROOT);
-                return !message.contains("connect");
-            }
-            if (cause instanceof java.net.SocketException) {
-                // Connection reset or broken pipe on an established connection.
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String excerpt(String text) {

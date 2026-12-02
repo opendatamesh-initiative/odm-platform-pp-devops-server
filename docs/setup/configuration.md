@@ -42,7 +42,7 @@ odm:
           execution-mode: instrumented
 ```
 
-When Policy is **active**, set `odm.product-plane.policy-service.active: true`. DevOps still does not call Policy; an external service approves or rejects on the Notification bus. Keep Notification active for the event loop. With Notification inactive, an executed activity stays `PENDING`.
+When Policy is **active**, set `odm.product-plane.policy-service.active: true` and the Policy service address: by default DevOps calls a Policy service V1 and publishes its decision on the Notification bus (see [Policy service](#policy-service)). Keep Notification active for the event loop. With Notification inactive, an executed activity stays `PENDING`.
 
 ### Equivalent `SPRING_PROPS` (containers)
 
@@ -94,6 +94,8 @@ spring:
         default_schema: odm_devops
 ```
 
+Set the schema in YAML or through `SPRING_PROPS` (as in the examples above), not through an environment variable: the underscore in `default_schema` does not survive the variable name, so the value would be ignored. DevOps does not start when the schema is not set.
+
 | Environment | Engine | Schema |
 | --- | --- | --- |
 | Local `dev` | H2 in-memory | `odm_devops` |
@@ -136,7 +138,14 @@ odm:
       active: false
 ```
 
-DevOps does not call a Policy URL. With the flag on, an external service publishes the approval or rejection on Notification.
+With the flag on, DevOps calls a Policy service V1 by default: it sends it each request and publishes its decision on Notification. Set its address for your environment. If the Policy service cannot be reached, the request is refused.
+
+To have an external service publish decisions on Notification instead, set the version to a value other than `1`: DevOps then does not call a Policy URL.
+
+| Property | Purpose | Default |
+| --- | --- | --- |
+| `odm.product-plane.policy-service.version` | `1` makes DevOps call a Policy service V1 | `1` |
+| `odm.product-plane.policy-service.address` | Base URL of the Policy service V1 | `http://localhost:8005` |
 
 ## Observer identity
 
@@ -185,7 +194,7 @@ DevOps polls a running full-control task until it ends. It does not poll an inst
 
 ## Secrets and parameters
 
-On execute, a secret for one executor arrives as a request header named `x-odm-<executorName>-executor-secret-<secretType>`. DevOps keeps the secret in memory for the configured lifetime, sends it only to that executor for that activity as `x-odm-<secretType>`, and drops it when the activity ends. Secrets are never stored, logged, returned, or put in events.
+On execute, the caller sends each secret as a request header that names the executor it belongs to (the exact header form is in the OpenAPI description of the execute operation). DevOps keeps the secret in memory for the configured lifetime, sends it only to that executor for that activity, and drops it when the activity ends. Secrets are never stored, logged, returned, or put in events.
 
 | Property | Purpose | Default |
 | --- | --- | --- |
