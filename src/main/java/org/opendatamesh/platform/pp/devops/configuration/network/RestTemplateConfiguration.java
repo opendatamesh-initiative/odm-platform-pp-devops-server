@@ -12,13 +12,10 @@ import org.apache.hc.core5.http.message.BasicHeaderValueParser;
 import org.apache.hc.core5.http.message.ParserCursor;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 
 import java.util.Arrays;
 import java.util.Optional;
@@ -84,28 +81,6 @@ public class RestTemplateConfiguration {
                         })
                         .orElse(TimeValue.ofSeconds(20)))
                 .orElse(TimeValue.ofSeconds(20));
-    }
-
-    /* Furthermore, we want to configure a connection monitor that runs every 60 seconds
-     * and closes outdated connections as well as long waiting connections.
-     * It runs because DevOpsApplication enables scheduling.
-     */
-    @Bean
-    public Runnable idleConnectionMonitor(PoolingHttpClientConnectionManager pool) {
-        return new Runnable() {
-            final Logger logger = LoggerFactory.getLogger(getClass());
-
-            @Override
-            @Scheduled(fixedDelay = 60000)
-            public void run() {
-                // only if connection pool is initialised
-                if (pool != null) {
-                    logger.debug("Cleaning expired and idle connections");
-                    pool.closeExpired();
-                    pool.closeIdle(TimeValue.ofSeconds(20));
-                }
-            }
-        };
     }
 
     @Bean
